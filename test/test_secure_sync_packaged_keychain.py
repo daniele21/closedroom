@@ -183,6 +183,9 @@ class NativeVaultProbeBackendTests(unittest.TestCase):
         with (
             patch("local_asr_server.macos_keychain_probe._require_bundle"),
             patch("local_asr_server.macos_keychain_probe.NativeVaultProbeBackend", return_value=backend) as factory,
+            # token_hex internally calls token_bytes; keep the ID's separate
+            # 16-byte randomness independent from the three 32-byte values.
+            patch("local_asr_server.macos_keychain_probe.secrets.token_hex", return_value="a"*32),
             patch("local_asr_server.macos_keychain_probe.secrets.token_bytes", side_effect=[b"a"*32, b"b"*32, challenge]),
             patch("local_asr_server.macos_keychain_probe.subprocess.run", side_effect=fake_child),
             contextlib.redirect_stdout(out),
@@ -439,12 +442,64 @@ class PackagedLocalSigningPolicyTests(unittest.TestCase):
         data = b"synthetic public certificate bytes"
         fingerprint = hashlib.sha1(data).hexdigest()
         def extract(args, **kwargs):
-            self.assertEqual(args[:3], ["codesign", "-d", "--extract-certificates"])
-            Path(args[3] + "0").write_bytes(data)
+            self.assertEqual(args, ["codesign", "--display", "--extract-certificates", "/fake.app"])
+            self.assertTrue(kwargs["check"])
+            directory = Path(kwargs["cwd"])
+            self.assertTrue(directory.is_dir())
+            (directory / "codesign0").write_bytes(data)
         with patch.object(self.driver.subprocess, "run", side_effect=extract):
             self.driver.validate_signing_identity(fingerprint, Path("/fake.app"))
             with self.assertRaisesRegex(RuntimeError, "does not match"):
                 self.driver.validate_signing_identity("c"*40, Path("/fake.app"))
+
+    def test_certificate_extraction_failure_and_missing_leaf_are_not_accepted(self):
+        from pathlib import Path
+        import subprocess
+        with patch.object(self.driver.subprocess, "run",
+                          side_effect=subprocess.CalledProcessError(1, ["codesign"])):
+            with self.assertRaisesRegex(RuntimeError, "codesign exit 1"):
+                self.driver.validate_signing_identity("a"*40, Path("/fake.app"))
+        with patch.object(self.driver.subprocess, "run"):
+            with self.assertRaisesRegex(RuntimeError, "no extractable signing leaf"):
+                self.driver.validate_signing_identity("a"*40, Path("/fake.app"))
+
+    def test_prior_artifact_retry_preserves_source_identity(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        head, prior = "a"*40, "b"*40
+        root = Path(".")
+        opts = {"local": True, "app": "/fake.app", "build": False}
+        with patch.object(self.driver.subprocess, "run", side_effect=[
+            SimpleNamespace(stdout=""),
+            SimpleNamespace(stdout="scripts/probe_packaged_keychain.py\0test/test_secure_sync_packaged_keychain.py\0"),
+        ]) as run:
+            self.assertEqual(self.driver.resolve_artifact_revision(root, head, prior, **opts), prior)
+            self.assertEqual(run.call_args_list[0].args[0], ["git", "merge-base", "--is-ancestor", prior, head])
+        with patch.object(self.driver.subprocess, "run", side_effect=[
+            SimpleNamespace(stdout=""),
+            SimpleNamespace(stdout="src/local_asr_server/macos_keychain_native.py\0"),
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "Bundle-relevant source changed"):
+                self.driver.resolve_artifact_revision(root, head, prior, **opts)
+
+    def test_prior_artifact_retry_rejects_build_dpk_short_sha_and_unrelated_revision(self):
+        from pathlib import Path
+        import subprocess
+        root = Path(".")
+        head, prior = "a"*40, "b"*40
+        for revision, local, app, build in (
+            (prior, False, "/fake.app", False),
+            (prior, True, None, False),
+            (prior, True, "/fake.app", True),
+            ("b"*12, True, "/fake.app", False),
+        ):
+            with self.subTest(revision=revision, local=local, app=app, build=build):
+                with self.assertRaisesRegex(RuntimeError, "--artifact-revision requires"):
+                    self.driver.resolve_artifact_revision(root, head, revision, local=local, app=app, build=build)
+        with patch.object(self.driver.subprocess, "run",
+                          side_effect=subprocess.CalledProcessError(1, ["git"])):
+            with self.assertRaisesRegex(RuntimeError, "not a verified ancestor"):
+                self.driver.resolve_artifact_revision(root, head, prior, local=True, app="/fake.app", build=False)
 
     def test_dpk_does_not_rebuild_ad_hoc(self):
         from types import SimpleNamespace

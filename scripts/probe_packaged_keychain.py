@@ -25,17 +25,19 @@ import local_real_environment_policy as artifact_policy
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
-    parser.add_argument("--app", help="Explicit exact-HEAD finalized .app; never use a random installed copy")
+    parser.add_argument("--app", help="Explicit finalized .app; never use a random installed copy")
+    parser.add_argument("--artifact-revision", help="Exact prior source SHA for local-development --app retry; only driver/test/docs changes allowed")
     parser.add_argument("--build", action="store_true", help="Build a separate identified local-development artifact (not install)")
     parser.add_argument("--backend", choices=("data-protection", "local-development"), default="data-protection")
     parser.add_argument("--sign-identity", help="Explicit 40-hex SHA-1 fingerprint of local code-signing certificate")
     return parser.parse_args()
 
 
-def validate_artifact(root: Path, app: Path, revision: str) -> tuple[Path, str]:
+def validate_artifact(root: Path, app: Path, revision: str, *, require_full_revision: bool = False) -> tuple[Path, str]:
     _, manifest = artifact_policy.local_manifest_for(app, allow_identified=True)
     source = manifest.get("source") or {}
-    if not artifact_policy.revisions_match(revision, str(source.get("revision") or "")):
+    actual_revision = str(source.get("revision") or "")
+    if (require_full_revision and actual_revision != revision) or not artifact_policy.revisions_match(revision, actual_revision):
         raise RuntimeError("App artifact does not match the exact source revision")
     signing = (manifest.get("configuration") or {}).get("signing")
     if signing not in ("identified", "ad-hoc"):
@@ -74,14 +76,56 @@ def validate_signing_identity(fingerprint: str, app: Path | None = None) -> None
     # Export ONLY the public certificate chain to a disposable directory.
     # Do not infer certificate identity merely from the build manifest.
     with tempfile.TemporaryDirectory(prefix="closedroom-signature-check-") as tmp:
-        prefix = str(Path(tmp) / "cert")
-        subprocess.run(
-            ["codesign", "-d", "--extract-certificates", prefix, str(app)],
-            capture_output=True, check=True, timeout=30,
-        )
-        leaf = Path(prefix + "0")
-        if not leaf.is_file() or hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != fingerprint:
+        # --extract-certificates takes an OPTIONAL prefix. Passing it as a
+        # separate argument makes codesign interpret it as another code path.
+        # Use Apple's documented default output names in a private cwd instead.
+        try:
+            subprocess.run(
+                ["codesign", "--display", "--extract-certificates", str(app.resolve())],
+                cwd=tmp, capture_output=True, check=True, timeout=30,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"Signing certificate extraction failed (codesign exit {exc.returncode})") from None
+        leaf = Path(tmp) / "codesign0"
+        if not leaf.is_file():
+            raise RuntimeError("Bundle contains no extractable signing leaf certificate")
+        if hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != fingerprint:
             raise RuntimeError("Actual bundle signing certificate does not match selected identity")
+
+
+# Only these non-bundle paths can differ when reusing an existing local
+# diagnostic artifact. No runtime, dependencies, packaging or signing changes.
+_RETRY_ONLY_PATHS = frozenset({
+    "scripts/probe_packaged_keychain.py",
+    "test/test_secure_sync_packaged_keychain.py",
+    "docs/workstreams/secure-sync-google-drive.md",
+    "experiments/secure_sync/README.md",
+})
+
+
+def resolve_artifact_revision(root: Path, head: str, requested: str | None,
+                              *, local: bool, app: str | None, build: bool) -> str:
+    """Bind the physical evidence to the old artifact, not the current driver."""
+    if requested is None:
+        return head
+    if not local or not app or build or not re.fullmatch(r"[0-9a-f]{40}", requested):
+        raise RuntimeError("--artifact-revision requires local-development --app and a full lowercase Git SHA, without --build")
+    if requested == head:
+        return head
+    try:
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", requested, head],
+            cwd=root, capture_output=True, check=True, timeout=15,
+        )
+        changed = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", requested, head, "--"],
+            cwd=root, capture_output=True, text=True, check=True, timeout=15,
+        ).stdout
+    except subprocess.CalledProcessError:
+        raise RuntimeError("Prior artifact revision is not a verified ancestor of this checkout") from None
+    if set(changed.split("\0")) - {""} - _RETRY_ONLY_PATHS:
+        raise RuntimeError("Bundle-relevant source changed; prior artifact cannot qualify this diagnostic retry")
+    return requested
 
 
 def main() -> int:
@@ -100,6 +144,11 @@ def main() -> int:
         raise RuntimeError("Data Protection Keychain build blocked: use an explicitly provisioned --app; no ad-hoc retry")
     elif args.sign_identity:
         raise RuntimeError("--sign-identity is only for explicit local-development diagnostics")
+    driver_revision = revision
+    revision = resolve_artifact_revision(
+        root, driver_revision, args.artifact_revision,
+        local=local, app=args.app, build=args.build,
+    )
     built_app = None
     if args.build:
         if args.app:
@@ -133,7 +182,7 @@ def main() -> int:
         app = built_app
     else:
         raise RuntimeError("Specify --app with an exact finalized candidate, or --backend local-development --build")
-    executable, signing = validate_artifact(root, app, revision)
+    executable, signing = validate_artifact(root, app, revision, require_full_revision=local)
     if signing != "identified":
         raise RuntimeError("Identified signature required; ad-hoc is not qualifying evidence")
     if local:
@@ -201,6 +250,8 @@ def main() -> int:
     print(json.dumps({
         "status": "pass",
         "source_revision": revision,
+        "driver_revision": driver_revision,
+        "artifact_reused": revision != driver_revision,
         "signing": signing,
         "bundle_id": "com.closedroom.app",
         "scope": "packaged-GUI-Terminal-Keychain-only",
