@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 import queue
 import re
 import subprocess
@@ -51,55 +52,57 @@ class ASRProcessRunner:
         else:
             cmd = [sys.executable, "-m", "local_asr_server.cli", "transcribe"]
             
+        input_data = json.dumps(kwargs, ensure_ascii=False)
         proc = self.popen_factory(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
             bufsize=1,
         )
-        
-        # Write config payload to stdin
-        input_data = json.dumps(kwargs, ensure_ascii=False)
-        proc.stdin.write(input_data)
-        proc.stdin.close()
-        
         result = None
         error_msg = None
         started_at = time.monotonic()
         last_progress_at = 0.0
         processed_audio_seconds = 0.0
         
-        q = queue.Queue()
-        
-        def read_stdout(stream, q):
-            for line in stream:
-                q.put(line)
-                
-        def read_stderr(stream):
-            import logging
-            logger = logging.getLogger("uvicorn.error")
-            for line in stream:
-                if line.strip():
-                    logger.info(f"[ASR Process stderr] {line.strip()}")
+        q = queue.Queue(maxsize=64)
+        stopping = threading.Event()
 
-        t_out = threading.Thread(target=read_stdout, args=(proc.stdout, q), daemon=True)
-        t_err = threading.Thread(target=read_stderr, args=(proc.stderr,), daemon=True)
-        t_out.start()
-        t_err.start()
-        
+        def drain(stream, forward):
+            try:
+                if not forward and hasattr(stream, "read"):
+                    # Drain diagnostics in bounded chunks even without newlines.
+                    while stream.read(8192):
+                        pass
+                    return
+                for line in stream:
+                    if not forward or stopping.is_set():
+                        continue
+                    while not stopping.is_set():
+                        try:
+                            q.put(line, timeout=0.1)
+                            break
+                        except queue.Full:
+                            continue
+            finally:
+                if hasattr(stream, "close"):
+                    stream.close()
+
+        t_out = threading.Thread(target=drain, args=(proc.stdout, True), daemon=True)
+        t_err = threading.Thread(target=drain, args=(proc.stderr, False), daemon=True)
         try:
+            t_out.start()
+            t_err.start()
+            proc.stdin.write(input_data)
+            proc.stdin.close()
             # The process can exit before the stdout reader has enqueued its
             # final result line. Keep draining until the reader is finished,
             # otherwise a valid result is lost in a small exit-time race.
             while proc.poll() is None or t_out.is_alive() or not q.empty():
                 if job and job.cancel_requested:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=2.0)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
                     raise RuntimeError("Transcription job cancelled")
                     
                 try:
@@ -107,6 +110,8 @@ class ASRProcessRunner:
                     if line.strip():
                         try:
                             data = json.loads(line)
+                            if not isinstance(data, dict):
+                                continue
                             if data.get("type") == "progress":
                                 message = str(data.get("message") or "")
                                 structured_seconds = data.get("processed_audio_seconds")
@@ -135,9 +140,8 @@ class ASRProcessRunner:
                             elif data.get("type") == "error":
                                 error_msg = data.get("message")
                         except json.JSONDecodeError:
-                            import logging
-                            logger = logging.getLogger("uvicorn.error")
-                            logger.info(f"[ASR Process stdout] {line.strip()}")
+                            # Unstructured worker output may contain meeting data.
+                            continue
                 except queue.Empty:
                     now = time.monotonic()
                     if progress_callback and now - last_progress_at >= 1.0:
@@ -150,8 +154,24 @@ class ASRProcessRunner:
                         last_progress_at = now
                     self.sleep_func(0.1)
         finally:
-            t_out.join(timeout=1.0)
-            t_err.join(timeout=1.0)
+            stopping.set()
+            # Own only this worker, including failed writes and callback exceptions.
+            if proc.poll() is None:
+                with suppress(ProcessLookupError):
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+            with suppress(OSError):
+                proc.stdin.close()
+
+            for reader, stream in ((t_out, proc.stdout), (t_err, proc.stderr)):
+                if reader.ident is not None:
+                    reader.join(timeout=1.0)
+                elif hasattr(stream, "close"):
+                    stream.close()
             
         if proc.returncode != 0:
             raise RuntimeError(error_msg or f"ASR process failed with exit code {proc.returncode}")

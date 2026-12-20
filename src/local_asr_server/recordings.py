@@ -14,6 +14,8 @@ import uuid
 import hashlib
 import time
 import wave
+from contextlib import contextmanager
+from weakref import WeakValueDictionary
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -175,7 +177,7 @@ class RecordingStore:
         if not os.access(curr_root, os.W_OK):
             raise PermissionError(f"Recording directory is not writable: {curr_root}")
         self._locks_guard = threading.Lock()
-        self._locks: dict[str, threading.Lock] = {}
+        self._locks = WeakValueDictionary()
         self._screenshot_artifacts = ScreenshotArtifactStore(
             conflict_error=RecordingConflict,
             not_found_error=RecordingNotFound,
@@ -2360,38 +2362,30 @@ class RecordingStore:
             raise RecordingConflict(f"Invalid status: {metadata['status']}")
         self._write_json_atomic(session_dir / "metadata.json", metadata)
 
-    def _write_json_atomic(self, path: Path, data: dict[str, Any]) -> None:
+    @staticmethod
+    @contextmanager
+    def _atomic_output(path: Path, *, binary: bool = False):
         temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            with temp_path.open("w", encoding="utf-8") as output:
-                json.dump(data, output, ensure_ascii=False, indent=2)
+            with temp_path.open("wb" if binary else "w", encoding=None if binary else "utf-8") as output:
+                yield output
                 output.flush()
                 os.fsync(output.fileno())
             temp_path.replace(path)
         finally:
             temp_path.unlink(missing_ok=True)
+
+    def _write_json_atomic(self, path: Path, data: dict[str, Any]) -> None:
+        with self._atomic_output(path) as output:
+            json.dump(data, output, ensure_ascii=False, indent=2)
 
     def _write_text_atomic(self, path: Path, text: str) -> None:
-        temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with temp_path.open("w", encoding="utf-8") as output:
-                output.write(text)
-                output.flush()
-                os.fsync(output.fileno())
-            temp_path.replace(path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+        with self._atomic_output(path) as output:
+            output.write(text)
 
     def _write_bytes_atomic(self, path: Path, content: bytes) -> None:
-        temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with temp_path.open("wb") as output:
-                output.write(content)
-                output.flush()
-                os.fsync(output.fileno())
-            temp_path.replace(path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+        with self._atomic_output(path, binary=True) as output:
+            output.write(content)
 
     def _write_timeline(self, session_dir: Path, metadata: dict[str, Any]) -> None:
         timeline = metadata.get("timeline")
