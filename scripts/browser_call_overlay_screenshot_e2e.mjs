@@ -586,7 +586,10 @@ try {
   await checkpoint(browser, '01-overlay-recording');
 
   const expanded = await browser.execute(`
-    const button = Array.from(document.querySelectorAll('button')).find((node) => node.title === 'Dettagli' || node.title === 'Details');
+    const button = Array.from(document.querySelectorAll('button[aria-expanded="false"]')).find(
+      (node) => ['Mostra dettagli', 'Show details'].includes(node.getAttribute('aria-label')) &&
+        node.title === node.getAttribute('aria-label'),
+    );
     if (!button) return false; button.click(); return true;
   `);
   if (!expanded) throw new Error('overlay details control not found');
