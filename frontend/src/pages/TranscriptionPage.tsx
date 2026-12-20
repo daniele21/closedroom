@@ -20,7 +20,7 @@ import {
   localizeJobStep,
 } from '../utils/jobs';
 import { transcriptionHasWarnings } from '../utils/diagnostics';
-import { parseRecordingTranscriptionRoute } from '../utils/transcriptionRoute';
+import { parseRecordingTranscriptionRoute, transcriptionSourceForPath, type TranscriptionSource } from '../utils/transcriptionRoute';
 
 interface TranscriptionPageProps {
   detailPath: string | null;
@@ -120,7 +120,10 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   };
 
   const [step, setStep] = useState<'upload' | 'transcribe' | 'results'>('upload');
-  const [sourceMode, setSourceMode] = useState<'recordings' | 'file' | 'merge'>('recordings');
+  const [sourceMode, setSourceMode] = useState<TranscriptionSource>(() => transcriptionSourceForPath(detailPath) ?? 'recordings');
+  const recordingRoute = parseRecordingTranscriptionRoute(detailPath);
+  const [loadingSource, setLoadingSource] = useState(!transcriptionSourceForPath(detailPath));
+  const routeGeneration = useRef(0);
   const [isMerging, setIsMerging] = useState(false);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [recordingsCountText, setRecordingsCountText] = useState('0 elementi');
@@ -246,34 +249,65 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
     checkCache();
   }, [asrProvider, demoMode, targetModel]);
 
+  useEffect(() => {
+    return () => {
+      if (selectedObjectUrl) URL.revokeObjectURL(selectedObjectUrl);
+    };
+  }, [selectedObjectUrl]);
+
   // Handle URL Preselections (e.g. from Recording detail action)
   useEffect(() => {
     if (demoMode) return;
-    let cancelled = false;
+    const generation = ++routeGeneration.current;
+    const stale = () => generation !== routeGeneration.current;
+    currentAudioRef.current?.pause();
+    setPlayingAudioId(null);
+    const source = transcriptionSourceForPath(detailPath);
+    setLoadingSource(!source);
+    setSelectedFile(null);
+    setSelectedRecordingId(null);
+    setSelectedObjectUrl(null);
+    setAudioDuration(0);
+    setTranscriptionResult(null);
+    setStep('upload');
 
-    if (detailPath) {
-      const recordingRoute = parseRecordingTranscriptionRoute(detailPath);
+    if (source) {
+      setSourceMode(source);
+    } else if (detailPath) {
       if (recordingRoute) {
         const recordingId = recordingRoute.recordingId;
         // Load recording details and select it
         ApiClient.getRecording(recordingId).then(async (rec: Recording) => {
+          if (stale()) return;
           // Fetch audio blob
           const blob = await ApiClient.recordingAudio(rec.id);
-          if (cancelled) return;
+          if (stale()) return;
           const ext = rec.audio_file.split('.').pop() || 'webm';
           const fileObj = new File([blob], `${rec.title}.${ext}`, { type: rec.mime_type || blob.type });
 
           setSelectedRecordingId(rec.id);
           handleSelectAudioFile(fileObj);
+          setLoadingSource(false);
         }).catch((err: any) => {
-          if (cancelled) return;
+          if (stale()) return;
+          setLoadingSource(false);
           setSelectedRecordingId(null);
           showToast(t('transcription.preselectSourceError', { error: err?.message || String(err) }), 'error');
         });
       } else {
         // It's a transcription ID, load and display results
-        ApiClient.getTranscription(detailPath).then((tr) => {
-          if (cancelled) return;
+        ApiClient.getTranscription(detailPath).then(async (tr) => {
+          if (stale()) return;
+          // A deleted recording must not make its saved transcript inaccessible.
+          if (tr.recording_id && !tr.merged_sources?.length) {
+            const recording = await ApiClient.getRecording(tr.recording_id).catch(() => null);
+            if (stale()) return;
+            if (recording?.id === tr.recording_id) {
+              navigateTo('meeting', recording.id);
+              return;
+            }
+          }
+          setLoadingSource(false);
           setTranscriptionResult(tr);
           setStep('results');
           if (tr.analysis) {
@@ -282,27 +316,28 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
             setResultTab('text');
           }
         }).catch((err: any) => {
-          if (cancelled) return;
+          if (stale()) return;
+          setLoadingSource(false);
           showToast(t('transcription.preselectResultError', { error: err?.message || String(err) }), 'error');
         });
       }
     }
 
     return () => {
-      cancelled = true;
+      routeGeneration.current++;
     };
   }, [demoMode, detailPath]);
 
   const handleSelectAudioFile = (file: File) => {
-    if (selectedObjectUrl) URL.revokeObjectURL(selectedObjectUrl);
-    
     setSelectedFile(file);
     const objectUrl = URL.createObjectURL(file);
     setSelectedObjectUrl(objectUrl);
     
+    const generation = routeGeneration.current;
     // Load duration dynamically using a temporary Audio element
     const tempAudio = new Audio(objectUrl);
     tempAudio.addEventListener('loadedmetadata', () => {
+      if (generation !== routeGeneration.current) return;
       if (!isNaN(tempAudio.duration) && isFinite(tempAudio.duration)) {
         setAudioDuration(tempAudio.duration);
       }
@@ -327,6 +362,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   };
 
   const selectRecording = async (recording: Recording) => {
+    const generation = routeGeneration.current;
     const status = projectItemsMap.get(recording.id);
     if (status?.transcription?.id) {
       navigateTo('meeting', recording.id);
@@ -342,6 +378,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
         console.warn('Could not load recording audio, falling back to empty blob:', audioErr);
         blob = new Blob([], { type: recording.mime_type || 'audio/webm' });
       }
+      if (generation !== routeGeneration.current) return;
       const extension = recording.audio_file.split('.').pop() || 'webm';
       const fileObj = new File(
         [blob],
@@ -355,9 +392,11 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   };
 
   const handleMergeTranscriptions = async (ids: string[], title: string) => {
+    const generation = routeGeneration.current;
     try {
       setIsMerging(true);
       const result = await ApiClient.mergeTranscriptions(ids, title);
+      if (generation !== routeGeneration.current) return;
       setTranscriptionResult(result);
       setStep('results');
       setResultTab('text');
@@ -377,17 +416,15 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
     setSelectedRecordingId(null);
     setTranscriptionResult(null);
     setAudioDuration(0);
-    if (selectedObjectUrl) {
-      URL.revokeObjectURL(selectedObjectUrl);
-      setSelectedObjectUrl(null);
-    }
+    setSelectedObjectUrl(null);
     setStep('upload');
-    navigateTo('transcription');
+    navigateTo('transcription', transcriptionSourceForPath(detailPath) ? detailPath : null);
   };
 
   // Live Audio Streaming Transcription parser
   const startTranscription = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || isProcessing) return;
+    const generation = routeGeneration.current;
     if (diarizationProvider === 'speechmatics' && !speechmaticsConfigured) {
       showToast(t('transcription.rediarizationSpeechmaticsMissingKey'), 'error');
       return;
@@ -506,6 +543,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
           await new Promise((resolve) => setTimeout(resolve, 800));
           currentJob = await ApiClient.getJob(job.id);
         }
+        if (generation !== routeGeneration.current) return;
         if (currentJob.status === 'cancelled') {
           showToast(t('transcription.processCancelled'), 'success');
           return;
@@ -596,6 +634,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
             } else if (event.type === 'error') {
               throw new Error(event.message || event.error);
             } else if (event.type === 'completed') {
+              if (generation !== routeGeneration.current) return;
               setProgressPercent(100);
               setTranscriptionResult(event.data);
               setStep('results');
@@ -655,10 +694,21 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
 
   return (
     <div className="flex flex-col gap-6">
+      {recordingRoute && !isProcessing && (
+        <button
+          type="button"
+          className="self-start rounded-lg px-3 py-2 text-sm font-medium text-text-secondary hover:bg-bg-hover"
+          onClick={() => navigateTo('meeting', recordingRoute.recordingId)}
+        >
+          ‹ {lang === 'it' ? 'Torna al meeting' : 'Back to meeting'}
+        </button>
+      )}
+      {loadingSource && <p role="status">{lang === 'it' ? 'Caricamento…' : 'Loading…'}</p>}
       {/* Stepper progress indicator */}
       <nav className="flex items-center justify-center p-2 select-none border border-border-subtle bg-bg-elevated/20 rounded-full max-w-xl mx-auto w-full">
         <button
-          onClick={() => step !== 'upload' && setStep('upload')}
+          disabled={isProcessing || loadingSource}
+          onClick={() => step !== 'upload' && goToUploadStep()}
           className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold ${
             step === 'upload' ? 'bg-accent text-white' : 'text-text-muted hover:text-text-secondary cursor-pointer'
           }`}
@@ -669,7 +719,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
         <div className="w-8 h-[2px] bg-border-subtle mx-2"></div>
         <button
           onClick={() => step === 'results' && setStep('transcribe')}
-          disabled={!selectedFile}
+          disabled={!selectedFile || isProcessing}
           className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold ${
             step === 'transcribe' ? 'bg-accent text-white' : 'text-text-muted hover:text-text-secondary disabled:pointer-events-none'
           }`}
@@ -679,7 +729,8 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
         </button>
         <div className="w-8 h-[2px] bg-border-subtle mx-2"></div>
         <button
-          disabled={!transcriptionResult}
+          disabled={!transcriptionResult || isProcessing}
+          onClick={() => setStep('results')}
           className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold ${
             step === 'results' ? 'bg-accent text-white' : 'text-text-muted disabled:pointer-events-none'
           }`}
@@ -690,7 +741,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
       </nav>
 
       {/* Steps contents rendering */}
-      {step === 'upload' && (
+      {step === 'upload' && !loadingSource && (
         <SourceStep
           sourceMode={sourceMode}
           setSourceMode={setSourceMode}

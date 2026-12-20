@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { ApiClient, AnalysisTemplate, Transcription } from '../api/apiClient';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
+import DocumentResults from '../components/workspace/DocumentResults';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Select } from '../components/ui/Select';
@@ -46,10 +47,18 @@ interface AnalysisResult {
 }
 
 export default function AnalysisPage({ detailId, navigateTo, demoMode = false }: AnalysisPageProps) {
+  if (demoMode) return <TourAnalysisResult />;
+  if (!detailId || detailId.startsWith('run/') || detailId.startsWith('document/')) {
+    return <DocumentResults key={detailId} route={detailId} navigateTo={navigateTo} />;
+  }
+  return <AnalysisEditor key={detailId} detailId={detailId} navigateTo={navigateTo} />;
+}
+
+function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'history' | 'import'>('history');
+  const [activeTab, setActiveTab] = useState<'history' | 'import'>(detailId === 'import-file' ? 'import' : 'history');
   const [transcriptions, setTranscriptions] = useState<Transcription[]>([]);
   const [selectedTranscriptionId, setSelectedTranscriptionId] = useState('');
   
@@ -136,29 +145,26 @@ export default function AnalysisPage({ detailId, navigateTo, demoMode = false }:
   });
 
   useEffect(() => {
-    if (demoMode) return;
     loadTranscriptions();
     loadTemplates();
     loadSettings();
-  }, [demoMode]);
+  }, []);
 
-  // Preselected transcription from URL/Router Detail
   useEffect(() => {
-    if (demoMode) return;
-    if (detailId) {
-      // Find if we have loaded it
-      setSelectedTranscriptionId(detailId);
-      
-      // Proactively fetch and check if it already has an analysis
-      ApiClient.getTranscription(detailId).then((tr) => {
-        if (tr.analysis) {
-          setAnalysisResult(tr.analysis.result || tr.analysis);
-        }
-      }).catch(() => {});
-    }
-  }, [demoMode, detailId, transcriptions]);
+    if (!detailId || detailId === 'history' || detailId === 'import-file') return;
+    setSelectedTranscriptionId(detailId);
+  }, [detailId]);
 
-
+  useEffect(() => {
+    if (!selectedTranscriptionId || selectedTranscriptionId !== detailId || activeTab !== 'history') return;
+    let current = true;
+    ApiClient.getTranscription(selectedTranscriptionId).then((tr) => {
+      if (current && tr.analysis) setAnalysisResult(tr.analysis.result || tr.analysis);
+    }).catch(() => {
+      if (current) setSelectedTranscriptionId('');
+    });
+    return () => { current = false; };
+  }, [activeTab, detailId, selectedTranscriptionId]);
 
   const handleImportFile = (file: File) => {
     setImportedFile(file);
@@ -326,10 +332,11 @@ export default function AnalysisPage({ detailId, navigateTo, demoMode = false }:
     return !importedFile;
   };
 
-  if (demoMode) return <TourAnalysisResult />;
-
   return (
     <div className="flex flex-col gap-6">
+      <Button className="self-start" size="sm" variant="ghost" onClick={() => navigateTo('analysis')}>
+        ← {lang === 'it' ? 'Documenti' : 'Documents'}
+      </Button>
       <div className="border-b border-border-subtle pb-3">
         <span className="text-xs font-bold text-accent tracking-widest uppercase">{t('analysis.title')}</span>
         <h2 className="text-2xl font-bold text-text-primary mt-1">{t('analysis.panelTitle')}</h2>

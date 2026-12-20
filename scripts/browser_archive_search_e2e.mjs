@@ -434,7 +434,7 @@ try {
 
   await browser.execute('window.history.back(); return true;');
   await waitText(browser, ['Weekly planning'], 8000, true);
-  await browser.commandK();
+  // The result should return to the search dialog without a second shortcut.
   await waitText(browser, ['Archive source meeting'], 8000, true);
   const restored = await browser.execute("return document.querySelector('#dashboard-meeting-search')?.value || ''; ");
   if (restored !== 'sequoia') throw new Error(`search query was not restored after back navigation: ${restored}`);

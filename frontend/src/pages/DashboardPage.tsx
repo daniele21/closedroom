@@ -57,8 +57,12 @@ import { cn } from '../utils/cn';
 import { useToast } from '../context/ToastContext';
 import { recordingTranscriptionRoute } from '../utils/transcriptionRoute';
 
+// Keep only the selected dates in this window. A reload starts at Today.
+let lastDashboardRange: TimeRangeState = { mode: 'today' };
+
 interface DashboardPageProps {
-  navigateTo: (page: string, detail?: string | null) => void;
+  navigateTo: (page: string, detail?: string | null, fromSearch?: boolean) => void;
+  restoreSearch?: boolean;
   demoMode?: boolean;
   onActivateDemo?: () => void;
 }
@@ -100,6 +104,7 @@ function InsightPreviewCard({
 
 export default function DashboardPage({
   navigateTo,
+  restoreSearch = false,
   demoMode = false,
   onActivateDemo,
 }: DashboardPageProps) {
@@ -107,9 +112,12 @@ export default function DashboardPage({
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [timeRange, setTimeRange] = useState<TimeRangeState>({ mode: 'today' });
+  const [timeRange, setTimeRange] = useState<TimeRangeState>(() => demoMode ? { mode: 'today' } : lastDashboardRange);
+  useEffect(() => {
+    if (!demoMode) lastDashboardRange = timeRange;
+  }, [demoMode, timeRange]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(restoreSearch);
   const [dropdownCoords, setDropdownCoords] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const periodMenuRef = useRef<HTMLDivElement>(null);
@@ -119,7 +127,9 @@ export default function DashboardPage({
 
   const [insightDialogOpen, setInsightDialogOpen] = useState(false);
   const [insightDialogTab, setInsightDialogTab] = useState<InsightTab>('actions');
-  const [libraryView, setLibraryView] = useState<'active' | 'archived'>('active');
+  const [libraryView, setLibraryView] = useState<'active' | 'archived' | undefined>(
+    restoreSearch ? undefined : 'active',
+  );
   const openLibrary = () => {
     setLibraryView('active');
     setIsSearchOpen(true);
@@ -285,27 +295,47 @@ export default function DashboardPage({
   const activeOption = rangeOptions.find((opt) => opt.mode === timeRange.mode);
   const activeLabel = activeOption ? activeOption.label : '';
 
+  const searchDialog = (
+    <MeetingSearchDialog
+      open={isSearchOpen}
+      onOpenChange={setIsSearchOpen}
+      onOpenMeeting={(id) => navigateTo('meeting', id, true)}
+      lang={lang}
+      initialView={libraryView}
+      demoMeetings={demoMode ? meetings : undefined}
+    />
+  );
+
   if (!hasAnyData && !demoMode) {
     return (
-      <EmptyStateHero
-        icon={Mic}
-        title={t('demo.emptyTitle')}
-        description={t('demo.emptyDesc')}
-        primaryAction={
-          <Button size="lg" onClick={() => navigateTo('recording')}>
-            <Mic className="h-5 w-5" aria-hidden="true" />
-            {t('demo.emptyCta')}
-          </Button>
-        }
-        secondaryAction={
-          onActivateDemo ? (
-            <Button size="lg" variant="secondary" onClick={onActivateDemo}>
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
-              {t('demo.emptyCtaDemo')}
-            </Button>
-          ) : undefined
-        }
-      />
+      <>
+        <EmptyStateHero
+          icon={Mic}
+          title={t('demo.emptyTitle')}
+          description={t('demo.emptyDesc')}
+          primaryAction={
+            <>
+              <Button size="lg" onClick={() => navigateTo('recording')}>
+                <Mic className="h-5 w-5" aria-hidden="true" />
+                {t('demo.emptyCta')}
+              </Button>
+              <Button size="lg" variant="secondary" onClick={() => navigateTo('transcription', 'import-audio')}>
+                <FileAudio className="h-5 w-5" aria-hidden="true" />
+                {t('dashboard.btnImport')}
+              </Button>
+            </>
+          }
+          secondaryAction={
+            onActivateDemo ? (
+              <Button size="lg" variant="secondary" onClick={onActivateDemo}>
+                <Sparkles className="h-5 w-5" aria-hidden="true" />
+                {t('demo.emptyCtaDemo')}
+              </Button>
+            ) : undefined
+          }
+        />
+        {searchDialog}
+      </>
     );
   }
 
@@ -459,7 +489,7 @@ export default function DashboardPage({
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button onClick={() => navigateTo('recording')} disabled={demoMode}>{t('dashboard.btnRecord')}</Button>
-                    <Button variant="secondary" onClick={() => navigateTo('transcription')} disabled={demoMode}>{t('dashboard.btnImport')}</Button>
+                    <Button variant="secondary" onClick={() => navigateTo('transcription', 'import-audio')} disabled={demoMode}>{t('dashboard.btnImport')}</Button>
                   </div>
                 }
               />
@@ -637,14 +667,7 @@ export default function DashboardPage({
         </DialogContent>
       </Dialog>
 
-      <MeetingSearchDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        onOpenMeeting={(id) => navigateTo('meeting', id)}
-        lang={lang}
-        initialView={libraryView}
-        demoMeetings={demoMode ? meetings : undefined}
-      />
+      {searchDialog}
     </div>
   );
 }

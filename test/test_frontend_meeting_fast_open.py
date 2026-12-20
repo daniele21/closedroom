@@ -14,6 +14,23 @@ class FrontendMeetingFastOpenContractTests(unittest.TestCase):
         self.source = MEETING_PAGE.read_text(encoding="utf-8")
         self.accessories = MEETING_ACCESSORIES.read_text(encoding="utf-8")
 
+    def test_advanced_transcription_returns_to_same_meeting_tab_once(self) -> None:
+        start = self.source.index("const openAdvancedTranscription =")
+        handoff = self.source[start:self.source.index("const handleSaveTitle =", start)]
+        self.assertIn("advancedReturn = { recordingId: meeting.id, tab: activeTab };", handoff)
+        self.assertNotIn("Storage", handoff)
+        self.assertNotIn("activeTab", handoff.split("navigateTo(", 1)[1])
+        start = self.source.index("const owner = tabOwnerRef.current;")
+        restore = self.source[start:self.source.index("void load();", start)]
+        self.assertIn("!owner || owner.recordingId !== recordingId || owner.demoMode !== demoMode", restore)
+        self.assertIn("!demoMode && advancedReturn?.recordingId === recordingId", restore)
+        self.assertIn("advancedReturn = null;", restore)
+        self.assertIn("userSelectedTabRef.current = previousTab !== null;", restore)
+        self.assertIn("setActiveTab(previousTab ?? 'transcript')", restore)
+
+    def test_missing_and_failed_detail_buttons_use_the_actual_origin(self) -> None:
+        self.assertEqual(self.source.count("{backLabel || t('meeting.backToToday')}"), 2)
+
     def test_core_load_is_independent_from_accessory_routes(self) -> None:
         start = self.source.index("const load = () => {")
         end = self.source.index("\n  useEffect(() => {", start)

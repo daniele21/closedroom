@@ -31,3 +31,12 @@ export function parseRecordingTranscriptionRoute(detailPath: string | null): Rec
 
   return null;
 }
+
+export type TranscriptionSource = 'recordings' | 'file' | 'merge';
+
+export function transcriptionSourceForPath(detailPath: string | null): TranscriptionSource | null {
+  if (!detailPath) return 'recordings';
+  if (detailPath === 'import-audio') return 'file';
+  if (detailPath === 'merge-audio') return 'merge';
+  return null;
+}

@@ -68,6 +68,10 @@ const activeJobStatuses = ACTIVE_JOB_STATUSES;
 const recoverablePreparationStatuses = new Set(['failed', 'interrupted']);
 const meetingTabs: MeetingTab[] = ['transcript', 'analysis', 'speakers'];
 
+// Single in-memory handoff to the next meeting mount. Never persist meeting IDs
+// or put the selected tab into a shareable route.
+let advancedReturn: { recordingId: string; tab: MeetingTab } | null = null;
+
 function runMarkdown(run: AnalysisRun): string {
   return run.result_markdown || run.result?.markdown || '';
 }
@@ -229,6 +233,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [showAudioPlayer, setShowAudioPlayer] = useState(false);
   const [activeTab, setActiveTab] = useState<MeetingTab>('transcript');
+  const tabOwnerRef = useRef<{ recordingId: string | null; demoMode: boolean } | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null);
   const [turnCorrectionUndo, setTurnCorrectionUndo] = useState<{
@@ -597,7 +602,18 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setMeeting(null);
     setIncludeScreenshots(true);
     setShowAllScreenshots(false);
-    userSelectedTabRef.current = false;
+    // Consume on commit, not render. A StrictMode replay or language change
+    // must not erase the selected tab before the async meeting load finishes.
+    const owner = tabOwnerRef.current;
+    if (!owner || owner.recordingId !== recordingId || owner.demoMode !== demoMode) {
+      tabOwnerRef.current = { recordingId, demoMode };
+      const previousTab = !demoMode && advancedReturn?.recordingId === recordingId
+        ? advancedReturn.tab
+        : null;
+      advancedReturn = null;
+      userSelectedTabRef.current = previousTab !== null;
+      setActiveTab(previousTab ?? 'transcript');
+    }
     void load();
     return () => {
       // Invalidates the previous request and any queued same-key refresh.
@@ -749,6 +765,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const openAdvancedTranscription = () => {
     if (!meeting || demoMode || isBusy) return;
+    advancedReturn = { recordingId: meeting.id, tab: activeTab };
     navigateTo(
       'transcription',
       recordingTranscriptionRoute(meeting.id, meeting.transcription ? 'retranscribe' : 'transcribe'),
@@ -983,7 +1000,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     return (
       <div className="border border-border-subtle rounded-lg p-8 text-center">
         <p className="text-text-secondary">{t('meeting.selectMeetingFromToday')}</p>
-        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{t('meeting.backToToday')}</Button>
+        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{backLabel || t('meeting.backToToday')}</Button>
       </div>
     );
   }
@@ -1001,7 +1018,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     return (
       <div className="border border-border-subtle rounded-lg p-8 text-center" role="alert">
         <p className="text-danger">{error || t('meeting.errorNotFound')}</p>
-        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{t('meeting.backToToday')}</Button>
+        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{backLabel || t('meeting.backToToday')}</Button>
       </div>
     );
   }

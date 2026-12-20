@@ -25,7 +25,7 @@ class FrontendArchiveSearchContractTests(unittest.TestCase):
         self.assertIn("e.key.toLowerCase() === 'k'", self.dashboard)
         self.assertIn("setIsSearchOpen(true)", self.dashboard)
         self.assertIn("<MeetingSearchDialog", self.dashboard)
-        self.assertIn("onOpenMeeting={(id) => navigateTo('meeting', id)}", self.dashboard)
+        self.assertIn("onOpenMeeting={(id) => navigateTo('meeting', id, true)}", self.dashboard)
 
     def test_one_library_dialog_owns_full_search_and_archive(self) -> None:
         self.assertNotIn("<MeetingListDialog", self.dashboard)

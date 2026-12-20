@@ -412,21 +412,57 @@ export default function SettingsPage() {
       ? 'Gemini cloud'
       : (lang === 'it' ? 'Configurazione personalizzata' : 'Custom configuration');
 
+  const sections = [
+    ['pref-storage', t('settings.storageTitle')],
+    ['pref-meeting', lang === 'it' ? 'Riunioni' : 'Meetings'],
+    ['pref-privacy', 'Privacy'],
+    ['pref-detection', lang === 'it' ? 'Rilevamento' : 'Detection'],
+    ['pref-menu', lang === 'it' ? 'Barra dei menu' : 'Menu bar'],
+    ['pref-models', lang === 'it' ? 'Modelli e provider' : 'Models and providers'],
+    ['pref-diagnostics', lang === 'it' ? 'Diagnostica' : 'Diagnostics'],
+  ] as const;
+
+  // Section jumps must not overwrite the workspace hash or submit unsaved preferences.
+  const jumpToSection = (id: string) => {
+    const target = document.getElementById(id);
+    if (!target) return;
+    if (id === 'pref-models') setShowAdvancedProcessing(true);
+    if (id === 'pref-diagnostics') setShowDiagnostics(true);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <header className="border-b border-border-subtle pb-3">
         <h2 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h2>
         <p className="mt-1 text-sm text-text-secondary">
           {lang === 'it'
-            ? 'Qui imposti preferenze comprensibili. Provider, modelli e runtime restano disponibili solo quando vuoi controllarli esplicitamente.'
-            : 'Set understandable preferences here. Providers, models and runtimes stay available only when you explicitly want to control them.'}
+            ? 'Vai a una sezione. Per applicare le modifiche usa il pulsante in fondo alla pagina.'
+            : 'Jump to a section. Use the button at the bottom of the page to apply changes.'}
         </p>
+        <nav
+          aria-label={lang === 'it' ? 'Sezioni delle impostazioni' : 'Settings sections'}
+          className="mt-4 flex flex-wrap gap-2"
+        >
+          {sections.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={id}
+              onClick={() => jumpToSection(id)}
+              className="rounded-lg border border-border-subtle px-3 py-2 text-sm font-medium text-text-secondary hover:bg-bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-border-focus"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </header>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h3>
+            <h3 id="pref-storage" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h3>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it' ? 'Scegli dove desideri conservare le registrazioni, senza modificare il funzionamento locale.' : 'Choose where you want recordings stored, without changing local processing.'}
             </p>
@@ -555,7 +591,7 @@ export default function SettingsPage() {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">
+            <h3 id="pref-meeting" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Meeting' : 'Meetings'}
             </h3>
             <p className="mt-1 text-xs text-text-muted">
@@ -577,7 +613,7 @@ export default function SettingsPage() {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">
+            <h3 id="pref-privacy" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Privacy e processing' : 'Privacy & processing'}
             </h3>
             <p className="mt-1 text-xs text-text-muted">
@@ -599,7 +635,7 @@ export default function SettingsPage() {
         </Card>
 
         <Card className="flex flex-col gap-3" data-settings-meeting-detection="true">
-          <h3 className="text-sm font-semibold text-text-primary">
+          <h3 id="pref-detection" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Rilevamento riunioni' : 'Meeting detection'}
           </h3>
           <p className="text-xs text-text-secondary">
@@ -681,7 +717,7 @@ export default function SettingsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <PanelTop className="h-4 w-4 text-text-muted" aria-hidden="true" />
-                  <h3 className="text-sm font-semibold text-text-primary">Menu bar</h3>
+                  <h3 id="pref-menu" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">Menu bar</h3>
                 </div>
                 <p className="mt-1 text-xs text-text-muted">
                   {lang === 'it'
@@ -761,6 +797,7 @@ export default function SettingsPage() {
         <Card className="overflow-hidden p-0">
           <button
             type="button"
+            id="pref-models"
             onClick={() => setShowAdvancedProcessing((open) => !open)}
             aria-expanded={showAdvancedProcessing}
             aria-controls="settings-advanced-processing"
@@ -954,6 +991,7 @@ export default function SettingsPage() {
         <Card className="overflow-hidden p-0">
           <button
             type="button"
+            id="pref-diagnostics"
             onClick={() => setShowDiagnostics((open) => !open)}
             aria-expanded={showDiagnostics}
             aria-controls="settings-developer-diagnostics"

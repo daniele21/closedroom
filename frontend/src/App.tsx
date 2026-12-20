@@ -7,7 +7,7 @@ import {
   ChevronDown,
   FolderKanban,
   Languages,
-  Mic,
+  Plus,
   Moon,
   Palette,
   PlayCircle,
@@ -28,6 +28,10 @@ import { DemoBanner } from './components/ui/DemoBanner';
 import { TourOverlay } from './features/tour/TourOverlay';
 import { TourRecordingMock } from './features/tour/TourRecordingMock';
 import { TOUR_STEPS, TourStepId, tourStepIndex } from './features/tour/tourSteps';
+import { Dialog, DialogTrigger } from './components/ui/Dialog';
+import { NewItemDialog } from './components/workspace/NewItemDialog';
+import { nextOrigin, readOrigin, type WorkspaceOrigin } from './utils/workspaceOrigin';
+import { parseRecordingTranscriptionRoute, transcriptionSourceForPath } from './utils/transcriptionRoute';
 import './workspace.css';
 
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
@@ -46,10 +50,13 @@ function MainApp() {
   const [serverOnline, setServerOnline] = useState(false);
   const [defaultModel, setDefaultModel] = useState('');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [followSystem, setFollowSystem] = useState(() => localStorage.getItem('theme') === 'system');
   const [moreOpen, setMoreOpen] = useState(false);
   const [brandLogoFailed, setBrandLogoFailed] = useState(false);
   const [routeDetail, setRouteDetail] = useState<string | null>(null);
-  const meetingOriginRef = useRef<'home' | 'meetings' | 'projects'>('home');
+  const meetingOriginRef = useRef<WorkspaceOrigin>('meetings');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [restoreSearch, setRestoreSearch] = useState(false);
   const [tourStep, setTourStep] = useState<TourStepId | null>(null);
   const [tourReturnHash, setTourReturnHash] = useState('');
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -61,7 +68,7 @@ function MainApp() {
   const isDemoActive = demoMode || Boolean(tourStep);
   const activities = useActivities(!isDemoActive && activePage !== 'overlay');
 
-  const navigateTo = (page: string, detail: string | null = null) => {
+  const navigateTo = (page: string, detail: string | null = null, fromSearch = false) => {
     const pageRouteMap: Record<string, string> = {
       home: 'home',
       meetings: 'meetings',
@@ -76,10 +83,22 @@ function MainApp() {
     // The auto/<token> route belongs to native meeting-start handoff.
     const legacyRecordingDetail = page === 'recording' && detail !== null && !detail.startsWith('auto/');
     const route = legacyRecordingDetail ? 'meeting' : (pageRouteMap[page] || page);
-    if (route === 'meeting' && activePage !== 'meeting') {
-      meetingOriginRef.current = activePage === 'projects' ? 'projects' : activePage === 'meetings' ? 'meetings' : 'home';
+    const target = detail ? `#${route}/${detail}` : `#${route}`;
+    if (window.location.hash === target) return;
+    const history = window.history;
+    if (fromSearch) history.replaceState({ ...history.state, reopenSearch: true }, '');
+    const returning = activePage === 'meeting' && route === meetingOriginRef.current && !detail;
+    if (returning && history.state?.directOrigin === route) {
+      history.back();
+      return;
     }
-    window.location.hash = detail ? `${route}/${detail}` : route;
+    const origin = nextOrigin(activePage, meetingOriginRef.current);
+    const directOrigin = route === 'meeting' && activePage === origin && !routeDetail ? origin : undefined;
+    const redirect = activePage === 'transcription' && route === 'meeting'
+      && !parseRecordingTranscriptionRoute(routeDetail) && !transcriptionSourceForPath(routeDetail);
+    if (redirect) history.replaceState({ origin }, '', target);
+    else history.pushState({ origin, directOrigin }, '', target);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
     if (tourStep === 'today-to-projects' && route === 'projects') {
       const nextStep = TOUR_STEPS[tourStepIndex(tourStep) + 1];
       if (nextStep?.id === 'project-sidebar') setTourStep(nextStep.id);
@@ -137,6 +156,11 @@ function MainApp() {
         // Replace, do not add a duplicate history entry for old bookmarked URLs.
         window.history.replaceState(null, '', `#meeting/${detail}`);
       }
+      meetingOriginRef.current = readOrigin(window.history.state);
+      const reopen = pageName === 'home' && window.history.state?.reopenSearch === true;
+      setRestoreSearch(reopen);
+      if (reopen) window.history.replaceState({ ...window.history.state, reopenSearch: false }, '');
+      setCreateOpen(false);
       setActivePage(pageMap[legacySavedRecording ? 'meeting' : pageName] || 'home');
       setRouteDetail(detail || null);
       setMoreOpen(false);
@@ -179,12 +203,20 @@ function MainApp() {
   };
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    setTheme(savedTheme as 'dark' | 'light');
-  }, []);
+    const system = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      const dark = followSystem ? system.matches : localStorage.getItem('theme') !== 'light';
+      const resolved = dark ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', resolved);
+      setTheme(resolved);
+    };
+    sync();
+    if (followSystem) system.addEventListener('change', sync);
+    return () => system.removeEventListener('change', sync);
+  }, [followSystem]);
 
   const toggleTheme = () => {
+    setFollowSystem(false);
     const next = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('theme', next);
@@ -269,6 +301,7 @@ function MainApp() {
       case 'home':
         return (
           <DashboardPage
+            restoreSearch={restoreSearch}
             navigateTo={navigateTo}
             demoMode={isDemoActive}
             onActivateDemo={!isDemoActive ? activateDemo : undefined}
@@ -283,7 +316,9 @@ function MainApp() {
           recordingId={routeDetail}
           navigateTo={navigateTo}
           onBack={() => navigateTo(meetingOriginRef.current)}
-          backLabel={meetingOriginRef.current === 'projects' ? t('nav.projects') : meetingOriginRef.current === 'meetings' ? t('nav.meetings') : t('nav.home')}
+          backLabel={meetingOriginRef.current === 'activities' ? t('nav.activities') :
+            meetingOriginRef.current === 'analysis' ? (lang === 'it' ? 'Documenti' : 'Documents') :
+            meetingOriginRef.current === 'projects' ? t('nav.projects') : meetingOriginRef.current === 'meetings' ? t('nav.meetings') : t('nav.home')}
           demoMode={isDemoActive}
         />;
       case 'recording':
@@ -303,6 +338,7 @@ function MainApp() {
       default:
         return (
           <DashboardPage
+            restoreSearch={restoreSearch}
             navigateTo={navigateTo}
             demoMode={isDemoActive}
             onActivateDemo={!isDemoActive ? activateDemo : undefined}
@@ -366,22 +402,28 @@ function MainApp() {
             </span>
           </button>
 
-          <Button
-            data-tour="new-meeting-btn"
-            onClick={() => navigateTo('recording')}
-            size="md"
-            disabled={isDemoActive}
-            title={isDemoActive ? t('dashboard.demoReadonlyHint') : t('dashboard.btnRecord')}
-            className="workspace-new-meeting"
-          >
-            <Mic className="h-4 w-4" aria-hidden="true" />
-            <span>{t('header.newMeeting')}</span>
-          </Button>
+          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            <DialogTrigger asChild>
+              <Button
+                data-tour="new-meeting-btn"
+                size="md"
+                disabled={isDemoActive}
+                aria-label={lang === 'it' ? 'Nuovo' : 'New'}
+                title={isDemoActive ? t('dashboard.demoReadonlyHint') : t('header.newMeeting')}
+                className="workspace-new-meeting"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>{lang === 'it' ? 'Nuovo' : 'New'}</span>
+              </Button>
+            </DialogTrigger>
+            <NewItemDialog navigate={(page, detail) => { setCreateOpen(false); navigateTo(page, detail); }} />
+          </Dialog>
 
           <nav className="workspace-primary-nav" aria-label={t('header.subtitle')}>
             {navItems.map((item) => (
               <button
                 key={item.id}
+                aria-label={item.label}
                 type="button"
                 data-tour={`nav-${item.id}`}
                 onClick={() => navigateTo(item.id === 'home' ? 'meetings' : item.id)}
@@ -509,6 +551,7 @@ function MainApp() {
                     ].map((item) => (
                       <button
                         key={item.id}
+                aria-label={item.label}
                         type="button"
                         role="menuitemradio"
                         aria-checked={lang === item.id}
@@ -526,6 +569,14 @@ function MainApp() {
                     {t('common.theme')}
                   </span>
                   {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+                </button>
+                <button type="button" role="menuitem" className="workspace-menu-item justify-between"
+                  onClick={() => {
+                    localStorage.setItem('theme', followSystem ? theme : 'system');
+                    setFollowSystem(!followSystem);
+                  }}>
+                  {lang === 'it' ? 'Segui aspetto del Mac' : 'Match Mac appearance'}
+                  <span>{followSystem ? (lang === 'it' ? 'Sì' : 'Yes') : 'No'}</span>
                 </button>
               </div>
             )}

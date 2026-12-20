@@ -22,6 +22,9 @@ const server = http.createServer((req, res) => {
   const json = (value, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
   if (url.pathname === '/health') return json({ ok: true, default_model: 'synthetic', status: 'idle' });
   if (url.pathname === '/v1/activities') return offline ? json({ detail: 'offline' }, 503) : json({ items: jobs, capture_blocked: captureBlocked, active_count: jobs.some((j) => j.status === 'transcribing_mic') ? 1 : 0, queue_depth: jobs.filter((j) => j.status === 'queued').length });
+  if (url.pathname === '/v1/analysis-runs/doc-run') return json({
+    id: 'doc-run', scope_type: 'inline_text', status: 'completed', result_markdown: 'Standalone result evidence',
+  });
   if (url.pathname === '/v1/meetings/first') return json({
     id: 'first', recording: { id: 'first', title: 'Synthetic Meeting progress', project_name: 'E2E', status: 'recorded', mime_type: 'audio/wav', audio_file: 'synthetic.wav', bytes_written: 100, created_at: '2026-10-14T10:00:00Z', stopped_at: '2026-10-14T10:05:00Z', duration_seconds: 300 },
     transcription: null, analysis_runs: [], latest_analysis: {}, jobs, status: 'recorded', project_name: 'E2E', created_at: '2026-10-14T10:00:00Z', updated_at: '2026-10-14T10:05:00Z',
@@ -112,6 +115,22 @@ try {
   await checkpoint('06-terminal-history');
   await evaluate(`document.querySelector('[data-activity-id="first"] button').click()`);
   await assert(`location.hash === '#meeting/first'`, 'open result navigates to source');
+  await assert(`!!document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)')`, 'meeting return action');
+  await evaluate(`document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').click()`);
+  await assert(`location.hash === '#activities' && !!document.querySelector('[data-activities-page]')`, 'back preserves activities origin');
+  jobs = [{ ...fixture('doc', 'completed'), scope_type: 'inline_text', scope_id: 'doc-run' }];
+  await refresh();
+  await assert(`!!document.querySelector('[data-activity-id="doc"] button')`, 'document activity available');
+  await evaluate(`document.querySelector('[data-activity-id="doc"] button').click()`);
+  await assert(`location.hash === '#analysis/run/doc-run' && document.body.innerText.includes('Standalone result evidence')`, 'open analysis by run id');
+  await checkpoint('06a-document-result');
+  await evaluate(`document.querySelector('[data-workspace-page="analysis"] section button').click()`);
+  await assert(`!!document.querySelector('[data-activities-page]')`, 'document back opens activities');
+  await evaluate(`document.querySelector('[data-tour="new-meeting-btn"]').click()`);
+  await assert(`!!document.querySelector('[data-create="import-audio"]')`, 'audio import always available');
+  await evaluate(`document.querySelector('[data-create="import-audio"]').click()`);
+  await assert(`location.hash === '#transcription/import-audio' && !!document.querySelector('input[accept="audio/*"]')`, 'audio import starts with file');
+  await checkpoint('06b-direct-audio-import');
   const detail = { kind: 'asr_track_progress', phase: 'transcribing', track_id: 'mic', track_label: 'Microphone', track_index: 1, track_count: 2, track_percent: 40, processed_audio_seconds: 120, audio_duration_seconds: 300, elapsed_seconds: 20, eta_seconds: 30 };
   jobs = [{ ...fixture('first', 'transcribing_mic'), progress_detail: detail }];
   await evaluate(`location.hash = '#projects'`);

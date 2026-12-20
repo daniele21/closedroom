@@ -7,6 +7,7 @@ import {
   GripHorizontal,
   Loader2,
   Mic,
+  Minus,
   Monitor,
   Volume2,
   X,
@@ -764,6 +765,13 @@ export default function RecordingOverlayPage() {
     await resizeOverlayForState(isExpanded, next);
   };
 
+  const hideOverlayLabel = isRecording && !isStopping
+    ? (lang === 'it' ? 'Nascondi la finestra e continua a registrare' : 'Hide overlay and keep recording')
+    : (lang === 'it' ? 'Nascondi la finestra mobile' : 'Hide overlay');
+  const detailsLabel = isExpanded
+    ? (lang === 'it' ? 'Nascondi dettagli' : 'Hide details')
+    : (lang === 'it' ? 'Mostra dettagli' : 'Show details');
+
   const handleCloseOverlay = async () => {
     if (window.name === 'ClosedRoomOverlay') {
       window.close();
@@ -855,7 +863,7 @@ export default function RecordingOverlayPage() {
           <span
             className="flex h-5 w-4 shrink-0 items-center justify-center text-white/30"
             data-overlay-drag-region="true"
-            title="Drag to move"
+            title={lang === 'it' ? 'Trascina per spostare' : 'Drag to move'}
             aria-hidden="true"
           >
             <GripHorizontal className="h-3.5 w-3.5" />
@@ -871,7 +879,7 @@ export default function RecordingOverlayPage() {
             aria-hidden="true"
           />
           <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60">
-            {isStopping ? 'Finalizing' : isRecording ? 'REC' : 'Ready'}
+            {isStopping ? (lang === 'it' ? 'Salvataggio' : 'Finalizing') : isRecording ? 'REC' : t('recording.statusReady')}
           </span>
           {isRecording && degradedSources.length > 0 && (
             <span role="status" aria-live="polite" className="truncate rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-200"
@@ -894,8 +902,8 @@ export default function RecordingOverlayPage() {
             type="button"
             onClick={toggleExpand}
             className="flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-white/45 transition hover:border-white/10 hover:bg-white/[0.07] hover:text-white"
-            title={isExpanded ? 'Hide details' : 'Details'}
-            aria-label={isExpanded ? 'Hide details' : 'Show details'}
+            title={detailsLabel}
+            aria-label={detailsLabel}
             aria-expanded={isExpanded}
           >
             {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -903,11 +911,11 @@ export default function RecordingOverlayPage() {
           <button
             type="button"
             onClick={handleCloseOverlay}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-white/35 transition hover:bg-white/[0.07] hover:text-white"
-            title="Hide overlay"
-            aria-label="Hide overlay"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-white/75 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            title={hideOverlayLabel}
+            aria-label={hideOverlayLabel}
           >
-            <X className="h-3.5 w-3.5" />
+            <Minus className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -929,7 +937,7 @@ export default function RecordingOverlayPage() {
               type="button"
               onClick={() => setErrorMsg(null)}
               className="shrink-0 text-white/45 hover:text-white"
-              aria-label="Dismiss error"
+              aria-label={lang === 'it' ? 'Nascondi errore' : 'Dismiss error'}
             >
               <X className="h-3 w-3" />
             </button>
