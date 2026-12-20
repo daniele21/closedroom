@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from array import array
 import logging
 import math
 import urllib.request
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 import numpy as np
 
@@ -123,6 +124,8 @@ def detect_speech_windows_vad(
     min_speech_duration_ms: int = 150,
     min_silence_duration_ms: int = 700,
     speech_pad_ms: int = 800,
+    *,
+    session_factory: Callable[[], SileroVAD] | None = None,
 ) -> list[dict[str, float]]:
     """Perform stateful Silero VAD over an in-memory float32 sample buffer."""
     audio_samples = np.nan_to_num(
@@ -138,6 +141,7 @@ def detect_speech_windows_vad(
     return detect_speech_windows_vad_chunks(
         (audio_samples[offset : offset + chunk_size] for offset in range(0, len(audio_samples), chunk_size)),
         total_samples=len(audio_samples),
+        session_factory=session_factory,
         sr=sr,
         chunk_size=chunk_size,
         threshold=threshold,
@@ -153,6 +157,7 @@ def detect_speech_windows_vad_chunks(
     *,
     total_samples: int,
     offline: bool = False,
+    session_factory: Callable[[], SileroVAD] | None = None,
     sr: int = 16000,
     chunk_size: int = 512,
     threshold: float = 0.35,
@@ -167,14 +172,19 @@ def detect_speech_windows_vad_chunks(
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
 
-    vad = SileroVAD(offline=True) if offline else SileroVAD()
+    if offline and session_factory is not None:
+        raise ValueError("Offline measurements require a dedicated offline session")
+    if session_factory is not None:
+        vad = session_factory()
+    else:
+        vad = SileroVAD(offline=True) if offline else SileroVAD()
     vad.reset_states(sr=sr)
     min_speech_samples = (min_speech_duration_ms * sr) // 1000
     min_silence_samples = (min_silence_duration_ms * sr) // 1000
     speech_pad_samples = (speech_pad_ms * sr) // 1000
 
     speech_windows: list[dict[str, float]] = []
-    probabilities: list[float] = []
+    probabilities = array("f") if logger.isEnabledFor(logging.INFO) else None
     is_speaking = False
     speech_start = 0
     temp_end: int | None = None
@@ -190,7 +200,8 @@ def detect_speech_windows_vad_chunks(
         if actual_samples < chunk_size:
             model_chunk = np.pad(chunk, (0, chunk_size - actual_samples))
         prob = vad.process_chunk(model_chunk, sr=sr)
-        probabilities.append(prob)
+        if probabilities is not None:
+            probabilities.append(prob)
         current_sample = min(start_sample + chunk_size, total_samples)
 
         if prob >= threshold and not is_speaking:
@@ -222,9 +233,10 @@ def detect_speech_windows_vad_chunks(
         if values.size == 0:
             continue
         values = np.clip(values, -1.0, 1.0)
-        sample_count += int(values.size)
-        sum_squares += float(np.dot(values, values))
-        peak = max(peak, float(np.max(np.abs(values))))
+        if probabilities is not None:
+            sample_count += int(values.size)
+            sum_squares += float(np.dot(values, values))
+            peak = max(peak, float(np.max(np.abs(values))))
         if pending.size:
             values = np.concatenate((pending, values))
             pending = np.empty(0, dtype=np.float32)
@@ -257,14 +269,15 @@ def detect_speech_windows_vad_chunks(
             })
 
     if probabilities:
-        probs = np.asarray(probabilities, dtype=np.float32)
+        probs = np.frombuffer(probabilities, dtype=np.float32)
+        p95, p99 = np.percentile(probs, [95, 99])
         rms = math.sqrt(sum_squares / sample_count) if sample_count else 0.0
         logger.info(
             "[VAD] stats: chunks=%s max_prob=%.4f p99=%.4f p95=%.4f mean=%.4f rms=%.6f peak=%.6f threshold=%s neg_threshold=%s windows=%s",
             len(probs),
             float(np.max(probs)),
-            float(np.percentile(probs, 99)),
-            float(np.percentile(probs, 95)),
+            float(p99),
+            float(p95),
             float(np.mean(probs)),
             rms,
             peak,

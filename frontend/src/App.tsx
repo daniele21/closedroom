@@ -1,3 +1,4 @@
+import { visiblePolling } from './hooks/visiblePolling';
 import { useActivities } from './hooks/useActivities';
 import { lazy, Suspense, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
@@ -191,32 +192,40 @@ function MainApp() {
     setTheme(next);
   };
 
+  const healthEnabled = !isDemoActive && activePage !== 'overlay';
   useEffect(() => {
+    if (!healthEnabled) return;
+    let pending: AbortController | undefined;
+    let disposed = false;
     const checkHealth = async () => {
-      if (isDemoActive) return;
+      if (pending || disposed) return;
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
       try {
-        const data = await ApiClient.health();
+        const data = await ApiClient.health(controller.signal);
+        if (disposed) return;
         setServerOnline(true);
         setDefaultModel(data.default_model.split('/').pop() || '');
       } catch {
-        setServerOnline(false);
+        if (!disposed) setServerOnline(false);
+      } finally {
+        window.clearTimeout(timeout);
+        pending = undefined;
       }
     };
-
-    const refreshWhenVisible = () => {
-      if (!document.hidden) void checkHealth();
-    };
-
-    void checkHealth();
-    const interval = setInterval(checkHealth, HEALTH_CHECK_INTERVAL_MS);
+    const { update: refreshWhenVisible, stop } = visiblePolling(checkHealth, HEALTH_CHECK_INTERVAL_MS);
+    refreshWhenVisible();
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
-      clearInterval(interval);
+      disposed = true;
+      pending?.abort();
+      stop();
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [isDemoActive]);
+  }, [healthEnabled]);
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {

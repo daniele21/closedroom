@@ -37,3 +37,13 @@ python3 scripts/benchmark_reliability.py compare before.json after.json
 ```
 
 Use the same global options before resources or pcm. Compare exits 0 within tolerance, 1 for regression and 2 for invalid or incompatible reports. Untagged reports require remeasurement. PCM requires an exact baseline and flags any changed block or frame count. Quality requires equal reference word counts. Resources require durations within 5%. Exploratory defaults permit +0.5 CPU percentage points, +10% sampled peak RSS and zero WER increase. Override with `--cpu-pp`, `--rss-pct`, `--wer-pp`. Repeat noisy measurements before drawing conclusions. This command is local and is not a mandatory release gate.
+
+## Idle and startup costs
+
+The server defers audio processing imports to transcription and diarization comparison. The first audio operation pays this initialization cost. A meeting analysis owns one Silero instance across sequential tracks, resets recurrent state for each track and drops failed instances before the next track. The offline benchmark retains dedicated sessions. Managed LLM residency remains under RuntimeServiceManager with its existing idle deadline.
+
+The shell suspends health and activity timers when hidden. Returning to a visible window refreshes both, coalescing closely spaced focus events. Visible cadence remains 60 s for health and 5 s for activity discovery. Capture, active job subscriptions and recorder timers remain independent.
+
+Recheck with `node frontend/visible-polling.test.mjs` and `PYTHONPATH=src:test python3 -m unittest test_idle_efficiency test_model_residency test_runtime_idle_shutdown`. For startup, alternate fresh Python processes importing local_asr_server.server from the two revisions. Record median elapsed import time and peak RSS under the same dependency versions. Measure packaged launch to usable UI, first transcription and post-job idle memory separately on Mac.
+
+Rust decision deferred. Profile conversion, normalization and chunk processing around inference on the Mac before considering a native extension. Compare against batching and existing NumPy, Swift and Accelerate paths. Include data copies, packaging and end-to-end meeting time. Browser scheduling and import work do not justify a runtime migration.

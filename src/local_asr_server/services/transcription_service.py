@@ -22,7 +22,6 @@ from local_asr_server.asr_provider import (
     public_provider_options,
     speechmatics_options_from_settings,
 )
-from local_asr_server.audio_intelligence import build_audio_intelligence
 from local_asr_server.recordings import RecordingStore
 from local_asr_server.routers.helpers import _merge_track_transcriptions
 from local_asr_server.runtime.asr_worker import ASRWorkerRunner, InProcessASRWorkerRunner, ASRProcessRunner
@@ -675,6 +674,8 @@ class TranscriptionService:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         try:
+            from local_asr_server.audio_intelligence import build_audio_intelligence
+
             intelligence = build_audio_intelligence(track_paths, payload.get("segments", []))
             store.save_intelligence(recording_id, intelligence)
             payload["segments"] = intelligence.get("segments", payload.get("segments", []))

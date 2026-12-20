@@ -1,3 +1,4 @@
+import { visiblePolling } from './visiblePolling';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClient, type ActivitySnapshot } from '../api/apiClient';
 import { TERMINAL_JOB_STATUSES } from '../api/jobEvents';
@@ -20,13 +21,20 @@ export function useActivities(enabled = true) {
     const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
       const next = await ApiClient.listActivities(controller.signal);
-      if (mounted.current && generation.current === epoch) { setSnapshot(next); setStale(false); }
+      if (mounted.current && generation.current === epoch) { setSnapshot(previous => (
+        !previous.items.length && !next.items.length &&
+        previous.capture_blocked === next.capture_blocked &&
+        previous.active_count === next.active_count &&
+        previous.queue_depth === next.queue_depth ? previous : next
+      )); setStale(false); }
     } catch {
       if (mounted.current && generation.current === epoch) setStale(true);
     } finally {
       window.clearTimeout(timeout);
-      requestController.current = null;
-      inFlight.current = false;
+      if (requestController.current === controller) {
+        requestController.current = null;
+        inFlight.current = false;
+      }
       if (mounted.current && generation.current === epoch) setLoading(false);
     }
   }, []);
@@ -34,17 +42,17 @@ export function useActivities(enabled = true) {
     generation.current += 1;
     mounted.current = enabled;
     if (!enabled) { setSnapshot({ items: [], capture_blocked: false, active_count: 0, queue_depth: 0 }); setLoading(false); return; }
-    void refresh();
-    // Discovery also sees jobs submitted from another window. No full results or prompts are fetched.
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
-    const onVisible = () => { if (!document.hidden) void refresh(); };
+    const { update: onVisible, stop } = visiblePolling(refresh, 5000);
+    onVisible();
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       generation.current += 1;
       mounted.current = false;
       requestController.current?.abort();
-      window.clearInterval(timer);
+      requestController.current = null;
+      inFlight.current = false;
+      stop();
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
