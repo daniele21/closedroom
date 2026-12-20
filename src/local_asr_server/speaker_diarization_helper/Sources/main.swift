@@ -103,6 +103,22 @@ func parseArguments(_ arguments: [String]) throws -> ([TrackInput], URL?, String
 struct ClosedRoomSpeakerDiarizer {
     static func main() async {
         do {
+            // Explicit benchmark only. No change to production model acquisition.
+            if CommandLine.arguments.dropFirst().first == "benchmark-vad" {
+                guard CommandLine.arguments.count == 5,
+                      let samples = Int(CommandLine.arguments[4]), samples > 0 else {
+                    throw ArgumentError.invalid("Expected local models, WAV and sample count")
+                }
+                ModelHub.offlineMode = true
+                let manager = try await VadManager(modelDirectory: URL(
+                    fileURLWithPath: CommandLine.arguments[2], isDirectory: true
+                ))
+                let results = try await manager.process(URL(fileURLWithPath: CommandLine.arguments[3]))
+                let regions = await manager.segmentSpeech(from: results, totalSamples: samples)
+                let windows = regions.map { ["start": $0.startTime, "end": $0.endTime] }
+                FileHandle.standardOutput.write(try JSONEncoder().encode(windows))
+                return
+            }
             let (inputs, modelsDirectory, engine, preset) = try parseArguments(Array(CommandLine.arguments.dropFirst()))
             var tracks: [String: TrackOutput] = [:]
             if engine == "fluidaudio-community-1" {

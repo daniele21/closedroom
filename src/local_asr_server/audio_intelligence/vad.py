@@ -22,11 +22,15 @@ class SileroVAD:
     and stateful speech chunk classification.
     """
 
-    def __init__(self, model_path: Path | None = None) -> None:
+    def __init__(self, model_path: Path | None = None, *, offline: bool = False) -> None:
         if model_path is None:
             model_path = get_models_dir() / "silero_vad.onnx"
         self.model_path = model_path
-        self._ensure_model_exists()
+        if offline:
+            if not self.model_path.is_file():
+                raise FileNotFoundError("Install Silero ONNX before offline benchmarking")
+        else:
+            self._ensure_model_exists()
 
         import onnxruntime as ort
 
@@ -148,6 +152,7 @@ def detect_speech_windows_vad_chunks(
     audio_chunks: Iterator[np.ndarray],
     *,
     total_samples: int,
+    offline: bool = False,
     sr: int = 16000,
     chunk_size: int = 512,
     threshold: float = 0.35,
@@ -162,7 +167,7 @@ def detect_speech_windows_vad_chunks(
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
 
-    vad = SileroVAD()
+    vad = SileroVAD(offline=True) if offline else SileroVAD()
     vad.reset_states(sr=sr)
     min_speech_samples = (min_speech_duration_ms * sr) // 1000
     min_silence_samples = (min_silence_duration_ms * sr) // 1000

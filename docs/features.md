@@ -243,3 +243,13 @@ prove indipendenti e necessarie prima della release.
 
 Modello: https://huggingface.co/FluidInference/nemotron-3-diarization-coreml (OpenMDW 1.1, commercial use consentito secondo model card; verificare obblighi di attribuzione in sede di release). FluidAudio è fissato alla release `v0.17.7`; la compilazione Swift, il bundle firmato e l'inferenza reale su Apple Silicon costituiscono prove ancora da completare prima dell'integrazione/release.
 
+
+## Recording resilience and local efficiency
+
+Native volume events drive an advisory after two minutes of continuously sampled near-silence per source. A transport gap resets the observation. No automatic stop, recovery or storage change. Float32 metering uses Accelerate. Check with Node 24 via `node frontend/silence-advisory.test.mjs`.
+
+For local worker tracks with duration and multiple VAD windows, retry can reuse completed relative segments under the existing bounded ASR cache. Eviction or incompatible audio/options cause recomputation. No automatic restart or remote fallback. See test_transcriber_vad.py.
+
+Developer comparison on macOS with preinstalled ONNX weights, a built helper and FluidAudio assets:
+`python scripts/benchmark_vad_backends.py --audio sample.wav --coreml-helper /path/to/closedroom-speaker-diarizer --coreml-models /path/to/base`.
+Use canonical PCM16 mono 16 kHz clips up to ten minutes. The base contains Models/. Core ML timing includes process startup. Jaccard compares segmentation defaults, not accuracy. No production model switch.

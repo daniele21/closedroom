@@ -424,6 +424,8 @@ def _run_transcribe_worker() -> None:
         config_str = sys.stdin.read()
         kwargs = json.loads(config_str)
         
+        if kwargs.get("audio_duration_seconds"):
+            kwargs["resume_windows"] = True
         capture = IPCStdoutCapture()
         with contextlib.redirect_stdout(capture):
             result = transcribe_file_sync(**kwargs)

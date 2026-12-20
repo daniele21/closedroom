@@ -303,6 +303,7 @@ const en = {
     sourceSystem: 'Computer audio',
     sourceRecovering: '{source}: reconnecting. The meeting continues.',
     sourceUnavailable: '{source} unavailable. The meeting continues with remaining sources.',
+    sourceQuiet: '{source} · No audio detected for two minutes. Check whether the source is muted. Recording continues.',
     sourceRecovered: '{source} reconnected. Check for any brief audio gaps.',
     sourceDegraded: 'Recording continues with reduced or reconnecting audio.',
     sourceHealthLabel: 'Audio source status',

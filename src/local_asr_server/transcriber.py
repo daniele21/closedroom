@@ -475,6 +475,28 @@ def _postprocess_full_track_result(audio_path: str, result: dict, *, vad_post_fi
     return cleaned
 
 
+def _cached_window(key: str) -> dict | None:
+    entry = get_cached_result(key)
+    if not isinstance(entry, dict) or entry.get("window_key") != key:
+        return None
+    result = entry.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+        return None
+    segments = result.get("segments")
+    if not isinstance(segments, list):
+        return None
+    for segment in segments:
+        if not isinstance(segment, dict) or not isinstance(segment.get("words", []), list):
+            return None
+        for item in [segment, *segment.get("words", [])]:
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(k), (int, float)) and math.isfinite(item[k])
+                for k in ("start", "end")
+            ) or not 0 <= item["start"] <= item["end"]:
+                return None
+    return result
+
+
 def _transcribe_vad_guided(
     *,
     audio_path: str,
@@ -486,6 +508,7 @@ def _transcribe_vad_guided(
     temperature: Optional[float],
     condition_on_previous_text: bool,
     verbose: Optional[bool],
+    resume_windows: bool = False,
 ) -> dict:
     """Run transcription guided by Silero VAD / RMS fallback to skip silent parts."""
     import numpy as np
@@ -619,17 +642,38 @@ def _transcribe_vad_guided(
                     wav.writeframes(int_samples.tobytes())
 
             logger.info(f"[VAD Guided ASR] Segment {idx+1}/{len(raw_windows)}: transcribing {start:.2f}s --> {end:.2f}s")
-            res = _transcribe(
-                audio_path=tmp_path,
-                model=model,
-                language=language,
-                task=task,
-                word_timestamps=word_timestamps,
-                initial_prompt=initial_prompt,
-                temperature=temperature,
-                condition_on_previous_text=condition_on_previous_text,
-                verbose=verbose,
-            )
+            key = None
+            if resume_windows and len(raw_windows) > 1 and TRANSCRIPTION_CACHE_MAX_BYTES > 0:
+                key = generate_cache_key(
+                    f"window-v1:{start}:{end}:{hash_audio_file(tmp_path)}", resolve_model(model),
+                    language, task, word_timestamps, initial_prompt, temperature,
+                    condition_on_previous_text, vad_guided=True, vad_post_filter=False,
+                    backend=get_asr_backend(model),
+                )
+            res = _cached_window(key) if key else None
+            if res is None:
+                res = _transcribe(
+                    audio_path=tmp_path,
+                    model=model,
+                    language=language,
+                    task=task,
+                    word_timestamps=word_timestamps,
+                    initial_prompt=initial_prompt,
+                    temperature=temperature,
+                    condition_on_previous_text=condition_on_previous_text,
+                    verbose=verbose,
+                )
+
+                if key and res.get("segments"):
+                    # Persist relative times before mutating this window for the merged result.
+                    try:
+                        save_cached_result(key, {"window_key": key, "result": {
+                            "text": res.get("text", ""), "segments": res["segments"],
+                        }})
+                    except OSError:
+                        logger.warning("Window cache unavailable, continuing transcription")
+            if resume_windows:
+                print(f"ASR_PROGRESS:{end:.3f}")
 
             # Shift segment timestamps
             for seg in res.get("segments", []):
@@ -682,6 +726,7 @@ def transcribe_file_sync(
     vad_guided: bool = VAD_GUIDED_DEFAULT,
     vad_post_filter: bool = VAD_POST_FILTER_DEFAULT,
     audio_duration_seconds: float | None = None,
+    resume_windows: bool = False,
 ) -> dict:
     """Run transcription synchronously for the given file."""
     if vad_guided:
@@ -695,6 +740,7 @@ def transcribe_file_sync(
             temperature=temperature,
             condition_on_previous_text=condition_on_previous_text,
             verbose=verbose,
+            resume_windows=resume_windows,
         )
         return _postprocess_full_track_result(audio_path, result, vad_post_filter=False)
     result = _transcribe(
