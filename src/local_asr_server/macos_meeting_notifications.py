@@ -214,7 +214,7 @@ class MeetingNotificationCenter:
                 native = self._native or _native_framework()
                 content = native.UNMutableNotificationContent.alloc().init()
                 content.setTitle_("Una chiamata in corso?")
-                content.setBody_(f"{app_label} sta utilizzando il microfono. Vuoi registrare?"
+                content.setBody_(f"Possibile chiamata {app_label}. Vuoi registrare?"
                                  if app_label else "Vuoi registrare il meeting con ClosedRoom?")
                 content.setCategoryIdentifier_(CATEGORY_ID)
                 request = native.UNNotificationRequest.requestWithIdentifier_content_trigger_(

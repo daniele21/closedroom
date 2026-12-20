@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Content-free target-Mac probe for opt-in meeting detection feasibility.
 
-Use with Zoom/Teams microphone off -> on -> off. The script neither requests
+Use with Teams/Zoom, or opt into generic WebRTC call checks. The script neither requests
 microphone access nor captures media. JSON evidence contains counters, not
 meeting titles, process IDs, application windows, audio or private paths.
 """
@@ -18,14 +18,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from local_asr_server.meeting_detection import CoreAudioInputObserver, SUPPORTED_APPS
+from local_asr_server.meeting_detection import BROWSER_CALL, SUPPORTED_APPS
+from local_asr_server.meeting_signals import MeetingSignalObserver
 
 
 def probe(seconds: float, sample_seconds: float, observer=None, clock=time.monotonic,
-          sleeper=time.sleep) -> dict:
+          sleeper=time.sleep, *, browser_enabled: bool = False) -> dict:
     if seconds <= 0 or sample_seconds <= 0:
         raise ValueError("seconds and sample interval must be positive")
-    scanner = observer or CoreAudioInputObserver()
+    scanner = observer or MeetingSignalObserver()
+    sources = Counter()
+    power_samples = 0
+    scan_cpu = 0.0
+    max_scan = 0.0
     deadline = clock() + seconds
     total = 0
     counts = Counter()
@@ -36,7 +41,12 @@ def probe(seconds: float, sample_seconds: float, observer=None, clock=time.monot
     peak_unattributed_inputs = 0
     previous: frozenset[str] = frozenset()
     while clock() < deadline:
-        sample = scanner.scan()
+        start, cpu = time.perf_counter(), time.process_time()
+        sample = scanner.scan() if observer is not None else scanner.scan(browser_enabled=browser_enabled)
+        scan_cpu += time.process_time() - cpu
+        max_scan = max(max_scan, time.perf_counter() - start)
+        sources[getattr(sample, "signal_source", "none")] += 1
+        power_samples += int(getattr(sample, "power_available", False))
         total += 1
         counts[sample.capability] += 1
         if sample.reason:
@@ -51,14 +61,20 @@ def probe(seconds: float, sample_seconds: float, observer=None, clock=time.monot
                 transitions[f"{app_id}:on"] += 1
         if sample.capability == "supported":
             for app_id in previous - sample.active_bundle_ids:
-                transitions[f"{app_id}:off"] += 1
-            previous = sample.active_bundle_ids
+                if app_id != BROWSER_CALL or getattr(sample, "power_available", False):
+                    transitions[f"{app_id}:off"] += 1
+            retained = previous & {BROWSER_CALL} if not getattr(sample, "power_available", False) else set()
+            previous = sample.active_bundle_ids.union(retained)
         sleeper(min(sample_seconds, max(0, deadline - clock())))
     return {
         "schema_version": 1,
         "platform": platform.system(),
         "macos_version": platform.mac_ver()[0],
         "sample_count": total,
+        "signal_counts": dict(sources),
+        "power_available_samples": power_samples,
+        "scan_cpu_ms": round(scan_cpu * 1000, 3),
+        "max_scan_ms": round(max_scan * 1000, 3),
         "peak_active_input_processes": peak_active_inputs,
         "peak_unattributed_input_processes": peak_unattributed_inputs,
         "capability_counts": dict(counts),
@@ -78,22 +94,28 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--sample-seconds", type=float, default=1)
-    parser.add_argument("--expect-app", choices=("Zoom", "Microsoft Teams"))
+    parser.add_argument("--browser", action="store_true", help="Include generic Chromium WebRTC signals")
+    parser.add_argument("--expect-app", choices=("Zoom", "Microsoft Teams", "WebRTC"))
     parser.add_argument("--require-on-off", action="store_true")
     parser.add_argument("--output", type=Path, help="Optional local content-free JSON evidence path")
     args = parser.parse_args()
-    result = probe(args.seconds, args.sample_seconds)
+    if args.expect_app == "WebRTC" and not args.browser:
+        parser.error("--expect-app WebRTC requires --browser")
+    result = probe(args.seconds, args.sample_seconds, browser_enabled=args.browser)
     result["result"] = "PASS"
     if not result["capability_counts"].get("supported"):
         result["result"] = "INCONCLUSIVE"
         result["diagnostic_reason"] = "coreaudio_not_observable"
-    if args.expect_app and args.expect_app not in result["observed_supported_apps"]:
+    elif args.expect_app == "WebRTC" and not result["power_available_samples"]:
+        result["result"] = "INCONCLUSIVE"
+        result["diagnostic_reason"] = "power_not_observable"
+    elif args.expect_app and args.expect_app not in result["observed_supported_apps"]:
         result["result"] = "FAIL"
         result["diagnostic_reason"] = (
             "input_process_unattributed" if result["peak_unattributed_input_processes"]
             else "no_supported_app_activity_observed"
         )
-    if args.require_on_off and args.expect_app:
+    if result["result"] == "PASS" and args.require_on_off and args.expect_app:
         transitions = result["transition_counts"]
         if not (transitions.get(f"{args.expect_app}:on") and transitions.get(f"{args.expect_app}:off")):
             result["result"] = "FAIL"

@@ -34,6 +34,13 @@ import {
   type LocalLlmReasoning,
 } from '../features/config/llmConfig';
 
+function meetingSignalLabel(source: string | undefined, lang: string): string {
+  if (source === 'power') return lang === 'it' ? 'Segnale di chiamata da macOS' : 'macOS call signal';
+  if (source === 'both') return lang === 'it' ? 'Microfono e segnale di chiamata' : 'Microphone and call signal';
+  if (source === 'none') return lang === 'it' ? 'App rilevate' : 'Detected apps';
+  return lang === 'it' ? 'Microfono attivo' : 'Active microphone';
+}
+
 function meetingDeliveryLabel(state: string, lang: string): string {
   const it: Record<string, string> = {
     idle: 'nessun suggerimento',
@@ -108,6 +115,7 @@ export default function SettingsPage() {
 
   const [meetingAutoAnalysis, setMeetingAutoAnalysis] = useState(false);
   const [meetingDetectionEnabled, setMeetingDetectionEnabled] = useState(true);
+  const [browserDetectionEnabled, setBrowserDetectionEnabled] = useState(false);
   const [meetingDetectionWasEnabled, setMeetingDetectionWasEnabled] = useState(false);
   const [meetingDefaultPipeline, setMeetingDefaultPipeline] = useState('meeting_default');
   const [speakerDiarizationEnabled, setSpeakerDiarizationEnabled] = useState(false);
@@ -256,6 +264,7 @@ export default function SettingsPage() {
 
       setMeetingAutoAnalysis(settings.meeting_auto_analysis || false);
       setMeetingDetectionEnabled(Boolean(settings.meeting_detection_enabled));
+      setBrowserDetectionEnabled(settings.meeting_browser_detection_enabled === true);
       setMeetingDetectionWasEnabled(Boolean(settings.meeting_detection_enabled));
       setMeetingDefaultPipeline(settings.meeting_default_pipeline || 'meeting_default');
       setSpeakerDiarizationEnabled(Boolean(settings.speaker_diarization_enabled));
@@ -368,6 +377,7 @@ export default function SettingsPage() {
         }, showDiagnostics),
         meeting_auto_analysis: meetingAutoAnalysis,
         meeting_detection_enabled: meetingDetectionEnabled,
+        meeting_browser_detection_enabled: browserDetectionEnabled,
         meeting_default_pipeline: meetingDefaultPipeline,
         speaker_diarization_enabled: speakerDiarizationEnabled,
         speaker_diarization_engine: diarizationEngine,
@@ -604,8 +614,8 @@ export default function SettingsPage() {
           </h3>
           <p className="text-xs text-text-secondary">
             {lang === 'it'
-              ? 'Quando Zoom o Teams usano il microfono, ClosedRoom può proporti di registrare. Il rilevamento avviene sul Mac senza ascoltare l’audio. Non registra senza un tuo click.'
-              : 'When Zoom or Teams use the microphone, ClosedRoom can suggest recording. Detection stays on your Mac without listening to audio. Recording requires your click.'}
+              ? 'ClosedRoom rileva sul Mac quando Teams o Zoom usano il microfono. Su Teams può riconoscere una chiamata anche a microfono spento. La registrazione parte solo se la avvii tu.'
+              : 'ClosedRoom checks microphone use by Teams and Zoom on your Mac. It can also detect Teams calls while muted. Recording starts only when you choose.'}
           </p>
           <Checkbox
             variant="toggle"
@@ -613,22 +623,45 @@ export default function SettingsPage() {
             checked={meetingDetectionEnabled}
             onChange={(event) => setMeetingDetectionEnabled(event.target.checked)}
           />
-          <p className="text-xs text-text-muted" role="status">
+          {meetingDetectionEnabled && (
+            <div className="space-y-1 border-l border-border-subtle pl-4">
+              <Checkbox
+                variant="toggle"
+                label={lang === 'it' ? 'Includi le chiamate nel browser' : 'Include browser calls'}
+                checked={browserDetectionEnabled}
+                aria-describedby="browser-detection-help"
+                onChange={(event) => setBrowserDetectionEnabled(event.target.checked)}
+              />
+              <p className="text-xs text-text-secondary" id="browser-detection-help">
+                {lang === 'it'
+                  ? 'Un segnale WebRTC può indicare Google Meet, Teams Web o altre attività nei browser compatibili. Il suggerimento è generico e può comparire anche fuori da una riunione.'
+                  : 'WebRTC activity may come from Google Meet, Teams Web or other activity in supported browsers. You may see a generic suggestion even outside a meeting.'}
+              </p>
+            </div>
+          )}
+          <p className="text-xs text-text-muted">
             {lang === 'it'
-              ? 'Attivo per impostazione predefinita nelle nuove installazioni. Rileva solo attività delle app, senza ascoltare audio. Per i banner autorizza le notifiche; avvia ClosedRoom al login per monitorare in background. Le scelte già salvate restano valide.'
-              : 'On by default for new installations. Only app activity is checked, without listening to audio. Grant notification permission for banners and launch ClosedRoom at login for background monitoring. Saved choices remain intact.'}
+              ? 'Il rilevamento non ascolta l’audio e non legge URL o titoli. Per ricevere i banner, lascia aperto ClosedRoom e autorizza le notifiche.'
+              : 'Detection does not listen to audio or read URLs or titles. Keep ClosedRoom running and allow notifications to receive banners.'}
           </p>
           {meetingDetectionEnabled && menuBarStatus?.meeting_detection && (
             <div className="space-y-2 text-xs text-text-secondary" data-meeting-detection-diagnostics="true">
               <p role="status">
                 {menuBarStatus.meeting_detection.active_apps?.length
-                  ? (lang === 'it' ? 'Microfono attivo: ' : 'Active microphone: ') + menuBarStatus.meeting_detection.active_apps.join(', ')
+                  ? meetingSignalLabel(menuBarStatus.meeting_detection.signal_source, lang) + ': ' + menuBarStatus.meeting_detection.active_apps.join(', ')
                   : menuBarStatus.meeting_detection.capability === 'supported'
                     ? (lang === 'it'
-                      ? 'Monitor disponibile · Nessuna chiamata Zoom/Teams identificata'
-                      : 'Monitor available · No Zoom/Teams call identified')
+                      ? 'Monitor disponibile · Nessuna chiamata rilevata'
+                      : 'Monitor available · No call detected')
                     : (lang === 'it' ? 'Monitor non disponibile: ' : 'Monitor unavailable: ') + menuBarStatus.meeting_detection.capability}
               </p>
+              {menuBarStatus.meeting_detection.power_available === false && (
+                <p className="text-warning" role="status">
+                  {lang === 'it'
+                    ? 'Segnali di chiamata macOS non disponibili. Le chiamate nel browser e quelle a microfono spento potrebbero non essere rilevate.'
+                    : 'macOS call signals unavailable. Browser and muted calls may go undetected.'}
+                </p>
+              )}
               <p>
                 {lang === 'it' ? 'Processi audio in input: ' : 'Active input processes: '}
                 {menuBarStatus.meeting_detection.active_input_processes ?? 0}

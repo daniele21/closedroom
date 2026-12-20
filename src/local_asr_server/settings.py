@@ -79,6 +79,7 @@ DEFAULT_SETTINGS: dict[str, any] = {
     "audio_local_retention_days": 14,
     "audio_auto_cleanup_enabled": False,
     "meeting_auto_analysis": False,
+    "meeting_browser_detection_enabled": False,  # Separate opt-in for generic WebRTC activity.
     "meeting_detection_enabled": True,  # Content-free local app-activity observation; recording stays manual.
     "meeting_default_pipeline": "meeting_default",
     "speaker_diarization_enabled": False,
@@ -172,6 +173,7 @@ def load_settings() -> dict[str, any]:
     except (OSError, ValueError, TypeError):
         data = {}
     settings = {**defaults, **data}
+    settings["meeting_browser_detection_enabled"] = data.get("meeting_browser_detection_enabled") is True
     for key in (
         "default_temperature",
         "speechmatics_timeout_seconds",

@@ -44,6 +44,16 @@ class MeetingDetectionFrontendContractTests(unittest.TestCase):
         self.assertIn("createCaptureReservation()", hook)
         self.assertIn("data.type === 'ready'", hook)
 
+    def test_browser_detection_is_separate_and_generic(self):
+        page = (ROOT / "frontend/src/pages/SettingsPage.tsx").read_text()
+        self.assertIn("setBrowserDetectionEnabled] = useState(false)", page)
+        self.assertIn("settings.meeting_browser_detection_enabled === true", page)
+        self.assertIn("meeting_browser_detection_enabled: browserDetectionEnabled", page)
+        self.assertIn('aria-describedby="browser-detection-help"', page)
+        self.assertIn("meeting_detection.power_available === false", page)
+        self.assertIn("meetingSignalLabel(menuBarStatus.meeting_detection.signal_source", page)
+        self.assertIn("WebRTC", page)
+
     def test_detection_default_is_visible_and_setting_stays_reversible(self):
         page = (ROOT / "frontend/src/pages/SettingsPage.tsx").read_text()
         self.assertIn("data-settings-meeting-detection", page)

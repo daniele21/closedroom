@@ -15,11 +15,29 @@ from dataclasses import dataclass
 from typing import Callable
 
 
+TEAMS = "com.microsoft.teams2"
+ZOOM = "us.zoom.xos"
+BROWSER_CALL = "browser.webrtc"  # Synthetic signal, never a CoreAudio bundle.
 SUPPORTED_APPS = {
-    "us.zoom.xos": "Zoom",
-    "com.microsoft.teams2": "Microsoft Teams",
+    ZOOM: "Zoom",
+    TEAMS: "Microsoft Teams",
     "com.microsoft.teams": "Microsoft Teams",
+    BROWSER_CALL: "WebRTC",
 }
+_TEAMS_BUNDLES = frozenset(
+    bundle + suffix
+    for bundle in (TEAMS, "com.microsoft.teams")
+    for suffix in ("", ".helper", ".helper.Renderer")
+)
+
+
+def canonical_native_bundle(bundle: str) -> str | None:
+    """Collapse exact Teams aliases; unrelated helpers and browsers never qualify."""
+    if bundle in _TEAMS_BUNDLES:
+        return TEAMS
+    return ZOOM if bundle == ZOOM else None
+
+
 _GLOBAL_SCOPE = int.from_bytes(b"glob", "big")
 _SYSTEM_OBJECT = 1
 _PROCESS_LIST = int.from_bytes(b"prs#", "big")
@@ -72,7 +90,7 @@ class CoreAudioInputObserver:
             )
             lookup = self._app_lookup or self._bundle_for_pid
             active, unattributed = self._active_process_bundles(audio, lookup)
-            recognized = {bundle for bundle in active if bundle in SUPPORTED_APPS}
+            recognized = {app for bundle in active if (app := canonical_native_bundle(bundle))}
             return ActivityObservation(
                 "supported", frozenset(recognized),
                 active_input_processes=len(active) + unattributed,
@@ -219,6 +237,10 @@ class MeetingSuggestionPolicy:
         self.activation_seconds = activation_seconds
         self.end_grace_seconds = end_grace_seconds
         self._sessions: dict[str, MeetingCandidate] = {}
+        self._active: set[str] = set()
+
+    # Two missed five-second menu polls cannot establish continuous evidence.
+    CONFIRMATION_GAP_SECONDS = 10.0
 
     NOTIFICATION_MAX_ATTEMPTS = 3
     NOTIFICATION_TIMEOUT_SECONDS = 20.0
@@ -226,12 +248,19 @@ class MeetingSuggestionPolicy:
 
     def reset(self) -> None:
         self._sessions.clear()
+        self._active.clear()
+
+    def forget_browser(self) -> None:
+        """Immediate opt-out invalidates pending browser actions and callbacks."""
+        self._sessions.pop(BROWSER_CALL, None)
+        self._active.discard(BROWSER_CALL)
 
     def begin_notification(self, candidate_id: str, *, now: float | None = None) -> int | None:
         """Reserve one bounded OS submission; never consume retries for denied permission."""
         now = time.monotonic() if now is None else now
         candidate = self.active_candidate(candidate_id, now=now)
-        if candidate is None or not candidate.prompted or candidate.dismissed or candidate.notification_enqueued:
+        if (candidate is None or candidate.bundle_id not in self._active or not candidate.prompted
+                or candidate.dismissed or candidate.notification_enqueued):
             return None
         if candidate.notification_pending_since is not None:
             if now - candidate.notification_pending_since < self.NOTIFICATION_TIMEOUT_SECONDS:
@@ -281,13 +310,16 @@ class MeetingSuggestionPolicy:
     def active_candidate(self, candidate_id: str, *, now: float | None = None) -> MeetingCandidate | None:
         now = time.monotonic() if now is None else now
         for candidate in self._sessions.values():
-            if candidate.candidate_id == candidate_id and now - candidate.last_seen < self.end_grace_seconds:
+            if (candidate.candidate_id == candidate_id and not candidate.dismissed
+                    and 0 <= now - candidate.last_seen < self.end_grace_seconds):
                 return candidate
         return None
 
     def resolve_action(self, candidate_id: str, action: str, *, now: float | None = None) -> bool:
         candidate = self.active_candidate(candidate_id, now=now)
         if candidate is None or candidate.dismissed or action not in {"record", "ignore", "dismiss"}:
+            return False
+        if action == "record" and (not candidate.prompted or candidate.bundle_id not in self._active):
             return False
         candidate.dismissed = True
         return action == "record"
@@ -298,30 +330,61 @@ class MeetingSuggestionPolicy:
         if not enabled:
             self.reset()
             return []
-        if observation.capability != "supported":
-            return []
-        for bundle_id, candidate in list(self._sessions.items()):
-            if bundle_id not in observation.active_bundle_ids and now - candidate.last_seen >= self.end_grace_seconds:
-                del self._sessions[bundle_id]
-        for bundle_id in observation.active_bundle_ids:
-            if bundle_id not in SUPPORTED_APPS:
-                continue
-            if bundle_id in self._sessions:
-                self._sessions[bundle_id].last_seen = now
-            else:
-                self._sessions[bundle_id] = MeetingCandidate(
-                    candidate_id=str(uuid.uuid4()), bundle_id=bundle_id,
-                    first_seen=now, last_seen=now,
-                )
+        signals = observation.active_bundle_ids if observation.capability == "supported" else ()
+        self._active = {app for bundle in signals if (app := canonical_native_bundle(bundle))}
+        if BROWSER_CALL in signals:
+            self._active.add(BROWSER_CALL)
+
+        # Only an already offered/suppressed session earns mute grace. Missing
+        # evidence must never advance initial confirmation or revive an old ID.
+        for bundle, session in list(self._sessions.items()):
+            gap = now - session.last_seen
+            interrupted = bundle not in self._active or gap >= self.CONFIRMATION_GAP_SECONDS
+            pending = not (session.prompted or session.dismissed)
+            if gap < 0 or gap >= self.end_grace_seconds or (pending and interrupted):
+                del self._sessions[bundle]
+
+        priority = (TEAMS, ZOOM, BROWSER_CALL)
+        for bundle in self._active:
+            if bundle not in self._sessions:
+                self._sessions[bundle] = MeetingCandidate(str(uuid.uuid4()), bundle, now, now)
+            self._sessions[bundle].last_seen = now
         if busy:
-            # If ClosedRoom is already recording this call, never prompt on Stop.
             for candidate in self._sessions.values():
-                candidate.prompted = True
                 candidate.dismissed = True
             return []
-        to_notify: list[MeetingCandidate] = []
-        for candidate in self._sessions.values():
-            if not candidate.prompted and not candidate.dismissed and now - candidate.first_seen >= self.activation_seconds:
-                candidate.prompted = True
-                to_notify.append(candidate)
-        return to_notify
+
+        # The menu has one slot. Native attribution must complete its own
+        # debounce even if a generic WebRTC hint was already present.
+        preferred = next((app for app in priority if app in self._active), None)
+        if preferred is None:
+            return []
+        candidate = self._sessions[preferred]
+        if now - candidate.first_seen < self.activation_seconds:
+            return []
+
+        if preferred != BROWSER_CALL and BROWSER_CALL in self._active:
+            browser = self._sessions[BROWSER_CALL]
+            if browser.prompted and not (candidate.prompted or candidate.dismissed):
+                # Both signals are live. Upgrade in place without a second
+                # notification or losing an explicit "Not now" decision.
+                browser.bundle_id = preferred
+                self._sessions[preferred] = browser
+                self._sessions[BROWSER_CALL] = candidate
+                candidate.bundle_id = BROWSER_CALL
+                candidate.dismissed = True
+                return []
+            # Do not fire a delayed WebRTC offer when the native mic goes quiet.
+            browser.dismissed = True
+
+        if candidate.prompted or candidate.dismissed:
+            return []
+        for other in self._sessions.values():
+            if other.prompted and not other.dismissed:
+                if other.bundle_id in self._active:
+                    return []
+                # A different provider is confirmed. Retire the now stale
+                # token without transferring it to a new call.
+                other.dismissed = True
+        candidate.prompted = True
+        return [candidate]
