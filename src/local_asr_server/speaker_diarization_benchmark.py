@@ -14,9 +14,6 @@ import time
 from typing import Any, Callable
 
 from local_asr_server.recordings import RecordingConflict, RecordingStore
-from local_asr_server.audio_intelligence.audio_io import (
-    canonical_wav_info, write_canonical_wav_slice,
-)
 from local_asr_server.paths import get_ffmpeg_path
 from local_asr_server.speaker_diarization import (
     DIARIZATION_ENGINE, NEMOTRON3_ENGINE, LocalSpeakerDiarizationService,
@@ -99,6 +96,8 @@ def _convert_to_wav(
                 continue
         if child.returncode != 0:
             raise ValueError("Recording audio could not be decoded locally")
+    from local_asr_server.audio_intelligence.audio_io import canonical_wav_info
+
     info = canonical_wav_info(destination)
     if info is None or info.sample_count <= 0:
         raise ValueError("Recording audio contains no decodable samples")
@@ -110,6 +109,8 @@ def _sample_wav(
     cancel_requested: Callable[[], bool] = lambda: False,
 ) -> float:
     """Write at most five minutes of the selected track to a local temp WAV."""
+    from local_asr_server.audio_intelligence.audio_io import canonical_wav_info, write_canonical_wav_slice
+
     info = canonical_wav_info(source)
     if info is not None:
         if info.sample_count == 0:
@@ -173,6 +174,8 @@ def run_benchmark(
 
     # Canonical PCM WAV can run directly in full mode. Other codecs, including
     # browser WebM, are decoded only into this job's temporary workspace.
+    from local_asr_server.audio_intelligence.audio_io import canonical_wav_info, write_canonical_wav_slice
+
     source_info = canonical_wav_info(path)
     is_canonical = source_info is not None
     source_duration = source_info.duration_seconds if source_info else None

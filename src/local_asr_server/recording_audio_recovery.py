@@ -141,7 +141,7 @@ def checkpoint_frame_count(session: Path, source: str) -> int:
     directory = _directory(session, source)
     try:
         return sum(len(pcm) // 2 + gap for pcm, _, _, gap in _verified_segments(directory, source, _manifests(directory)))
-    except (OSError, ValueError, KeyError, TypeError, wave.Error) as exc:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, wave.Error) as exc:
         raise AudioRecoveryError("Invalid recovery frame horizon") from exc
 
 
@@ -197,7 +197,7 @@ def recover_checkpoint_audio(session: Path, source: str) -> Path | None:
         finally:
             os.close(directory_fd)
         return target
-    except (OSError, ValueError, KeyError, TypeError, wave.Error) as exc:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, wave.Error) as exc:
         raise AudioRecoveryError("Unable to reconstruct verified recovery audio") from exc
     finally:
         temporary.unlink(missing_ok=True)

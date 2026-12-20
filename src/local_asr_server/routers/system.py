@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from local_asr_server.app_identity import get_app_identity
 from local_asr_server.settings import load_settings
 from local_asr_server.prompts import load_prompts, save_prompts
-from local_asr_server.recordings import RecordingConflict, RecordingNotFound
+from local_asr_server.recordings import RecordingConflict, RecordingNotFound, RecordingSpaceAdvisory
 from local_asr_server.schemas import (
     OverlayRequest,
     OverlayResizeRequest,
@@ -277,6 +277,7 @@ def capture_events(recording_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Recording not found") from exc
 
     def event_stream():
+        space = RecordingSpaceAdvisory()
         while True:
             events = get_services(request.app).capture.drain_events(recording_id)
             for event in events:
@@ -290,6 +291,8 @@ def capture_events(recording_id: str, request: Request):
             # A helper killed by the OS may exit without emitting a terminal
             # JSON event. Do not leave a healthy REC or an open SSE indefinitely.
             session = get_services(request.app).capture.get_session(recording_id)
+            if session is not None and not session.stopped and space.poll(session.output_dir, time.monotonic()):
+                yield 'data: {"type":"storage_low"}\n\n'
             if session is not None and session.stopped and session.process.poll() is not None:
                 interrupted = {
                     "type": "capture_fatal", "source": "backend",

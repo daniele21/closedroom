@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -14,7 +15,7 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from local_asr_server.recording_audio_recovery import AudioRecoveryError, recover_checkpoint_audio
+from local_asr_server.recording_audio_recovery import AudioRecoveryError, checkpoint_frame_count, recover_checkpoint_audio
 from local_asr_server.recordings import RecordingConflict, RecordingStore
 
 
@@ -40,7 +41,60 @@ def checkpoint(session: Path, source: str, index: int, pcm: bytes) -> Path:
     return target
 
 
+def _crash_worker(root: Path, phase: str):
+    store = RecordingStore(root, use_settings_dir=False)
+    identity = root / 'fixture-id'
+    if phase == 'capture':
+        recording = store.create(title='Synthetic', mime_type='audio/wav', model='test', language=None,
+                                 capture_backend='native', capture_mode='both')
+        identity.write_text(recording['id'])
+        session = store.session_dir(recording['id'])
+        for source, value in (('mic', 1), ('system', 2)):
+            checkpoint(session, source, 0, struct.pack('<h', value) * 16000)
+        # WAV reached disk but its manifest was never committed.
+        folder = session / '.audio-recovery/mic'
+        (folder / '00000001.wav').write_bytes((folder / '00000000.wav').read_bytes())
+        os._exit(71)
+    if phase == 'recover':
+        def publish_then_exit(session, source):
+            if recover_checkpoint_audio(session, source) is not None:
+                os._exit(72)  # First derivative published, metadata not updated.
+
+        with patch('local_asr_server.recordings.recover_checkpoint_audio', publish_then_exit):
+            store.recover(identity.read_text())
+
+
 class RecordingAudioRecoveryTests(unittest.TestCase):
+    def test_abrupt_exit_during_capture_then_during_recovery(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for phase, code in [('capture', 71), ('recover', 72)]:
+                result = subprocess.run([
+                    sys.executable, '-c',
+                    "import sys, runpy, pathlib; sys.path.insert(0, 'src'); "
+                    "runpy.run_path(sys.argv[1])['_crash_worker'](pathlib.Path(sys.argv[2]), sys.argv[3])",
+                    str(Path(__file__).resolve()), tmp, phase,
+                ], cwd=project, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, code, result.stderr)
+            key = (root / 'fixture-id').read_text()
+            store = RecordingStore(root, use_settings_dir=False)
+            session = store.session_dir(key)
+            self.assertEqual(store.get(key)['status'], 'recoverable')
+            published, = session.glob('*.recovered-*.wav')
+            inode = published.stat().st_ino
+            evidence = {p: p.read_bytes() for p in (session / '.audio-recovery').rglob('*') if p.is_file()}
+            self.assertTrue(store.recover(key)['partial'])
+            restarted = RecordingStore(root, use_settings_dir=False)
+            self.assertEqual(restarted.get(key)['status'], 'recorded')
+            for source, value in (('mic', 1), ('system', 2)):
+                with wave.open(str(restarted.track_audio_path(key, source))) as audio:
+                    self.assertEqual(audio.getnframes(), 16000)
+                    self.assertEqual(audio.readframes(16000), struct.pack('<h', value) * 16000)
+            self.assertEqual(len(list(session.glob('*.recovered-*.wav'))), 2)
+            self.assertEqual(published.stat().st_ino, inode)
+            self.assertEqual(evidence, {p: p.read_bytes() for p in evidence})
+
     def test_verified_prefix_is_repeatable_and_never_overwrites_original(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Path(tmp)
@@ -61,7 +115,7 @@ class RecordingAudioRecoveryTests(unittest.TestCase):
                 self.assertEqual(audio.readframes(32000), first + second)
 
     def test_corruption_gap_symlink_and_uncommitted_audio_do_not_publish_output(self):
-        for failure in ('checksum', 'gap', 'timing', 'symlink', 'manifest', 'truncated', 'frame_horizon'):
+        for failure in ('checksum', 'gap', 'timing', 'symlink', 'manifest', 'truncated', 'header', 'frame_horizon'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 session = Path(tmp)
                 audio = checkpoint(session, 'mic', 0, b'\0\0' * 16000)
@@ -85,11 +139,13 @@ class RecordingAudioRecoveryTests(unittest.TestCase):
                     data['total_frames'] = 1
                     manifest.write_text(json.dumps(data))
                 else:
-                    audio.write_bytes(audio.read_bytes()[:-2])
+                    audio.write_bytes(b'RIFF' if failure == 'header' else audio.read_bytes()[:-2])
                     data = json.loads(manifest.read_text())
                     data.update(bytes=audio.stat().st_size, sha256=hashlib.sha256(audio.read_bytes()).hexdigest())
                     manifest.write_text(json.dumps(data))
                 before = {p: p.read_bytes() for p in session.rglob('*') if p.is_file()}
+                with self.assertRaises(AudioRecoveryError):
+                    checkpoint_frame_count(session, 'mic')
                 with self.assertRaises(AudioRecoveryError):
                     recover_checkpoint_audio(session, 'mic')
                 self.assertEqual(before, {p: p.read_bytes() for p in session.rglob('*') if p.is_file()})

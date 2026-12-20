@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import CoreGraphics
@@ -60,13 +61,13 @@ func calculateDB(from sampleBuffer: CMSampleBuffer) -> Float {
         guard let data = buffer.mData else { continue }
         let dataSize = Int(buffer.mDataByteSize)
         
-        if isFloat {
+        if isFloat && bitDepth == 32 {
             let floatBuffer = data.assumingMemoryBound(to: Float32.self)
             let count = dataSize / MemoryLayout<Float32>.size
-            for i in 0..<count {
-                let floatSample = floatBuffer[i]
-                sumSquares += floatSample * floatSample
-            }
+            guard count > 0 else { continue }
+            var channelPower: Float = 0
+            vDSP_svesq(floatBuffer, 1, &channelPower, vDSP_Length(count))
+            sumSquares += channelPower
             sampleCount += count
         } else if bitDepth == 16 {
             let intBuffer = data.assumingMemoryBound(to: Int16.self)

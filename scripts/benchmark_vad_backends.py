@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,19 +26,23 @@ from local_asr_server.audio_intelligence.vad import (
 from local_asr_server.audio_intelligence.vad_benchmark import (
     build_benchmark_report,
     build_case_report,
+    summarize_backend_runs,
+    timeline_jaccard,
 )
 
 
-def _silero(path: Path) -> tuple[list[dict[str, float]], float]:
+def _silero(path: Path, *, offline: bool = False) -> tuple[list[dict[str, float]], float]:
     canonical = canonical_wav_info(path)
     started = time.perf_counter()
     if canonical is not None:
         windows = detect_speech_windows_vad_chunks(
             iter_normalized_audio_chunks(path, chunk_samples=512),
             total_samples=canonical.sample_count,
-            sr=canonical.sample_rate,
+            sr=canonical.sample_rate, offline=offline,
         )
     else:
+        if offline:
+            raise ValueError("Offline comparison requires canonical PCM WAV")
         samples = load_audio_samples(path)
         windows = detect_speech_windows_vad(samples, sr=16_000)
     return windows, time.perf_counter() - started
@@ -56,6 +61,27 @@ def _rms(path: Path) -> tuple[list[dict[str, float]], float, float]:
     return windows, time.perf_counter() - started, duration
 
 
+def _coreml(path: Path, models: Path, helper: Path) -> tuple[list[dict[str, float]], float]:
+    info = canonical_wav_info(path)
+    if not info or not info.sample_count or info.duration_seconds > 600:
+        raise ValueError("Use a nonempty mono PCM16 16 kHz WAV of at most 10 minutes")
+    started = time.perf_counter()
+    try:
+        # Keep intervals in memory. Report only aggregate metrics.
+        proc = subprocess.run(
+            [str(helper), "benchmark-vad", str(models), str(path), str(info.sample_count)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, check=True,
+        )
+        windows = json.loads(proc.stdout)
+        if not isinstance(windows, list) or not all(
+            0 <= item["start"] <= item["end"] <= info.duration_seconds + .001 for item in windows
+        ):
+            raise ValueError
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        raise RuntimeError("Offline Core ML VAD failed. Check helper and local model assets.") from None
+    return windows, time.perf_counter() - started
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Compare Silero VAD and RMS fallback using privacy-safe aggregate evidence."
@@ -63,7 +89,11 @@ def main() -> int:
     parser.add_argument("--audio", action="append", required=True, help="Local audio path; repeat for multiple tracks.")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--coreml-models", type=Path, help="Local FluidAudio base containing Models/")
+    parser.add_argument("--coreml-helper", type=Path, help="Prebuilt ClosedRoom diarization helper")
     args = parser.parse_args()
+    if bool(args.coreml_models) != bool(args.coreml_helper):
+        parser.error("Provide both Core ML options for offline comparison")
     if args.repeat < 1:
         parser.error("--repeat must be >= 1")
 
@@ -73,6 +103,7 @@ def main() -> int:
         if not path.is_file():
             raise FileNotFoundError(path)
 
+        coreml_runs = []
         silero_runs = []
         rms_runs = []
         representative_silero: list[dict[str, float]] = []
@@ -81,12 +112,16 @@ def main() -> int:
 
         # Alternate order across repeats to reduce systematic warm-cache bias.
         for repeat_index in range(args.repeat):
+            if args.coreml_models:
+                regions, elapsed = _coreml(path, args.coreml_models.resolve(), args.coreml_helper.resolve())
+                coreml_runs.append(dict(wall_seconds=elapsed, window_count=len(regions),
+                                        speech_seconds=sum(w["end"] - w["start"] for w in regions)))
             if repeat_index % 2 == 0:
-                silero_windows, silero_wall = _silero(path)
+                silero_windows, silero_wall = _silero(path, offline=bool(args.coreml_models))
                 rms_windows, rms_wall, duration = _rms(path)
             else:
                 rms_windows, rms_wall, duration = _rms(path)
-                silero_windows, silero_wall = _silero(path)
+                silero_windows, silero_wall = _silero(path, offline=bool(args.coreml_models))
             representative_silero = silero_windows
             representative_rms = rms_windows
             duration_seconds = max(duration_seconds, duration)
@@ -114,6 +149,12 @@ def main() -> int:
             silero_windows=representative_silero,
             rms_windows=representative_rms,
         ))
+
+        if coreml_runs:
+            cases[-1]["coreml_including_process_start"] = summarize_backend_runs(
+                coreml_runs, duration_seconds=duration_seconds,
+            )
+            cases[-1]["coreml_onnx_jaccard"] = timeline_jaccard(regions, representative_silero)
 
     report = build_benchmark_report(cases)
     rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)

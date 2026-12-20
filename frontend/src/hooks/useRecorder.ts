@@ -1,3 +1,4 @@
+import { createSilenceAdvisory } from './silenceAdvisory';
 import { useState, useEffect, useRef, useCallback, useReducer } from 'react';
 import { ApiClient, Recording } from '../api/apiClient';
 import {
@@ -608,6 +609,7 @@ export function useRecorder(onSaved?: (recording: Recording) => void) {
         // Connect EventSource to receive real-time levels and capture status
         currentMicDbRef.current = -120;
         currentSysDbRef.current = -120;
+        const silence = { mic: createSilenceAdvisory(), system: createSilenceAdvisory() };
         const eventSource = new EventSource(`/v1/recordings/${session.id}/capture/events`);
         eventSourceRef.current = eventSource;
         
@@ -652,8 +654,18 @@ export function useRecorder(onSaved?: (recording: Recording) => void) {
               setStatusState('recording');
               setStatusText(t('recording.statusRecording'));
               setProgressText(t('recording.progressSaving') || 'Salvataggio in corso...');
+            } else if (data.type === 'storage_low') {
+              showToast(t('recording.storageLow'), 'warning');
             } else if (data.type === 'volume') {
-              const dbVal = Number(data.db) || -120;
+              if (data.source !== 'mic' && data.source !== 'system') return;
+              const source: 'mic' | 'system' = data.source;
+              const dbVal = Number.isFinite(data.db) ? data.db : -120;
+              if (audioSourceHealthRef.current[source] === 'healthy' &&
+                  silence[source].observe(data.db, performance.now())) {
+                showToast(t('recording.sourceQuiet', {
+                  source: t(source === 'mic' ? 'recording.sourceMic' : 'recording.sourceSystem'),
+                }), 'warning');
+              }
               if (data.source === 'mic') {
                 currentMicDbRef.current = dbVal;
               } else if (data.source === 'system') {
@@ -661,6 +673,7 @@ export function useRecorder(onSaved?: (recording: Recording) => void) {
               }
             } else if (SOURCE_RECOVERY_TYPES.has(data.type) && (data.source === 'mic' || data.source === 'system')) {
               const source = data.source as 'mic' | 'system';
+              silence[source].reset();
               const nextState: AudioSourceRecoveryState = data.type === 'source_recovered'
                 ? 'healthy'
                 : data.type.replace('source_', '') as AudioSourceRecoveryState;

@@ -807,8 +807,8 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
 }
 
 export const ApiClient = {
-  async health(): Promise<HealthResponse> {
-    return (await request('/health')).json();
+  async health(signal?: AbortSignal): Promise<HealthResponse> {
+    return (await request('/health', { signal })).json();
   },
 
   async captureCapabilities(): Promise<CaptureCapabilities> {

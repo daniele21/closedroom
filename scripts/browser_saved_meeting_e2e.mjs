@@ -2238,8 +2238,9 @@ try {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     restoredPendingSelf = await browser.execute(`
       const turn = document.querySelector('#meeting-panel-transcript [data-transcript-turn="conversation"]');
-      return Boolean(turn && (turn.textContent || '').includes('Voce da identificare') &&
-        (turn.textContent || '').includes('Verifica voce'));
+      const text = turn?.textContent || '';
+      return (text.includes('Voce da identificare') && text.includes('Verifica voce')) ||
+        (text.includes('Unidentified voice') && text.includes('Verify voice'));
     `);
     if (restoredPendingSelf) break;
     await sleep(100);

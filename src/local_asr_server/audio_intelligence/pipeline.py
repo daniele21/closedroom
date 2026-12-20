@@ -39,6 +39,7 @@ def build_audio_intelligence(
     use_vad = True
     try:
         from local_asr_server.audio_intelligence.vad import (
+            SileroVAD,
             detect_speech_windows_vad,
             detect_speech_windows_vad_chunks,
         )
@@ -47,6 +48,16 @@ def build_audio_intelligence(
         use_vad = False
         backend_used = ENERGY_BACKEND
         fallback_reasons.append(f"vad_backend_unavailable: {e}")
+
+    # Tracks are processed serially. Reset recurrent state at every detection,
+    # discard failed sessions, and never retain model ownership across jobs.
+    session = None
+
+    def track_session():
+        nonlocal session
+        if session is None:
+            session = SileroVAD()
+        return session
 
     for track, path in track_paths:
         track_id = str(track.get("id") or track.get("source") or "audio")
@@ -66,6 +77,7 @@ def build_audio_intelligence(
                         raw_speech = detect_speech_windows_vad_chunks(
                             iter_normalized_audio_chunks(path, chunk_samples=512),
                             total_samples=canonical.sample_count,
+                            session_factory=track_session,
                             sr=canonical.sample_rate,
                         )
                     else:
@@ -73,7 +85,7 @@ def build_audio_intelligence(
                         # path because its energy semantics may differ.
                         samples = load_audio_samples(path)
                         windows = list(iter_energy_windows(path))
-                        raw_speech = detect_speech_windows_vad(samples, sr=16000)
+                        raw_speech = detect_speech_windows_vad(samples, sr=16000, session_factory=track_session)
                     duration = windows[-1].end if windows else 0.0
                     source = track.get("source") or track.get("id") or "audio"
                     speech_windows = format_vad_speech_windows(
@@ -83,6 +95,7 @@ def build_audio_intelligence(
                         track, windows, speech_windows=speech_windows, threshold=0.5
                     )
                 except Exception as vad_exc:
+                    session = None
                     logger.warning(f"VAD failed for track {track.get('id')}, falling back to RMS: {vad_exc}")
                     backend_used = ENERGY_BACKEND
                     track_backend = ENERGY_BACKEND

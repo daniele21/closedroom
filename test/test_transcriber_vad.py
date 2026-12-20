@@ -119,5 +119,56 @@ class VadGuidedTranscriptionTests(unittest.TestCase):
         self.assertEqual(result["metadata"]["vad_windows_count"], 1)
 
 
+class WindowResumeTests(unittest.TestCase):
+    def test_interruption_reuses_relative_timestamps_and_invalidates_changed_input(self):
+        from local_asr_server import transcriber as engine
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "tone.wav"
+            _write_tone_wav(path, duration=5)
+            options = dict(audio_path=str(path), model="test-model", language="it",
+                           task="transcribe", word_timestamps=True, initial_prompt=None,
+                           temperature=None, condition_on_previous_text=False, verbose=None,
+                           resume_windows=True)
+            windows = [{"start": 1, "end": 2}, {"start": 3, "end": 4}]
+
+            def segment():
+                return {"text": "a", "segments": [{"start": 0, "end": .4, "text": "a",
+                        "words": [{"start": .1, "end": .3, "word": "a"}]}]}
+
+            with patch.object(engine, "CACHE_DIR", Path(temp) / "cache"), patch(
+                "local_asr_server.audio_intelligence.vad.detect_speech_windows_vad_chunks",
+                return_value=windows,
+            ), patch.object(engine, "_transcribe") as run:
+                run.side_effect = [segment(), InterruptedError(), segment()]
+                with self.assertRaises(InterruptedError):
+                    engine._transcribe_vad_guided(**options)
+                result = engine._transcribe_vad_guided(**options)
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual([s["words"][0]["start"] for s in result["segments"]], [.6, 2.6])
+                run.side_effect = lambda **kw: segment()
+                engine._transcribe_vad_guided(**dict(options, language="en"))
+                self.assertEqual(run.call_count, 5)
+                with path.open("r+b") as audio:
+                    audio.seek(32044)
+                    audio.write(b"ab")
+                engine._transcribe_vad_guided(**options)
+                self.assertEqual(run.call_count, 6)
+
+    def test_bad_checkpoint_is_a_miss(self):
+        from local_asr_server import transcriber as engine
+        for entry in [None, {}, {"window_key": "key", "result": {
+            "text": "test", "segments": [{"start": 2, "end": 1}],
+        }}]:
+            with patch.object(engine, "get_cached_result", return_value=entry):
+                self.assertIsNone(engine._cached_window("key"))
+
+    def test_offline_vad_never_downloads(self):
+        from local_asr_server.audio_intelligence.vad import SileroVAD
+        with tempfile.TemporaryDirectory() as temp, patch("urllib.request.urlopen") as fetch:
+            with self.assertRaises(FileNotFoundError):
+                SileroVAD(Path(temp) / "missing.onnx", offline=True)
+            fetch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -303,6 +303,8 @@ const en = {
     sourceSystem: 'Computer audio',
     sourceRecovering: '{source}: reconnecting. The meeting continues.',
     sourceUnavailable: '{source} unavailable. The meeting continues with remaining sources.',
+    storageLow: 'Disk space is running low. Save the recording now or free up space to avoid losing audio.',
+    sourceQuiet: '{source} · No audio detected for two minutes. Check whether the source is muted. Recording continues.',
     sourceRecovered: '{source} reconnected. Check for any brief audio gaps.',
     sourceDegraded: 'Recording continues with reduced or reconnecting audio.',
     sourceHealthLabel: 'Audio source status',

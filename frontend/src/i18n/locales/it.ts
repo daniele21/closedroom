@@ -303,6 +303,8 @@ const it = {
     sourceSystem: 'Audio computer',
     sourceRecovering: '{source}: riconnessione in corso. Il meeting continua.',
     sourceUnavailable: '{source} non disponibile. Il meeting continua con le sorgenti rimaste.',
+    storageLow: 'Spazio su disco in esaurimento. Salva la registrazione ora o libera spazio per evitare di perdere audio.',
+    sourceQuiet: '{source} · Nessun audio rilevato da due minuti. Controlla se la sorgente è in muto. La registrazione continua.',
     sourceRecovered: '{source} riconnesso. Verifica eventuali brevi intervalli mancanti.',
     sourceDegraded: 'Registrazione attiva con audio ridotto o in riconnessione.',
     sourceHealthLabel: 'Stato della sorgente audio',

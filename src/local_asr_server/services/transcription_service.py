@@ -22,12 +22,12 @@ from local_asr_server.asr_provider import (
     public_provider_options,
     speechmatics_options_from_settings,
 )
-from local_asr_server.audio_intelligence import build_audio_intelligence
 from local_asr_server.recordings import RecordingStore
 from local_asr_server.routers.helpers import _merge_track_transcriptions
 from local_asr_server.runtime.asr_worker import ASRWorkerRunner, InProcessASRWorkerRunner, ASRProcessRunner
 from local_asr_server.runtime.leases import ModelRuntimeLeaseManager
 from local_asr_server.schemas import TranscribeRecordingRequest
+from local_asr_server.services.transcription_progress import RecordingProgress
 from local_asr_server.settings import load_settings
 from local_asr_server.speechmatics_asr import SpeechmaticsBatchASRProvider
 from local_asr_server.speaker_diarization import LocalSpeakerDiarizationService
@@ -262,31 +262,13 @@ class TranscriptionService:
         recording = store.get(recording_id, include_result=False)
         track_paths = store.transcribable_tracks(recording_id)
 
-        def job_event(
-            status: str,
-            step: str,
-            progress: int,
-            *,
-            component_outcome: dict[str, Any] | None = None,
-        ) -> None:
-            if job is None:
-                return
-            if hasattr(app.state, "transcription_jobs"):
-                get_services(app).transcription_jobs.update_progress(
-                    job.id,
-                    status,
-                    progress,
-                    step,
-                    message=component_outcome.get("status") if component_outcome else None,
-                    event_payload=component_outcome,
-                )
-                return
-            job.status = status
-            job.current_step = step
-            job.progress = progress
-            job.updated_at = time.time()
-            job.events.put(job.public())
-
+        progress = RecordingProgress(
+            job=job,
+            manager=get_services(app).transcription_jobs
+            if job is not None and hasattr(app.state, "transcription_jobs")
+            else None,
+        )
+        job_event = progress.emit
         job_event("validating_audio", "validating_audio", 10)
         track_results = []
         total_tracks = max(1, len(track_paths))
@@ -297,40 +279,7 @@ class TranscriptionService:
             job_event(step, step, 20 + int(index / total_tracks * 60))
             result, track_stats = self._inspect_track(audio_path, track)
             if result is None:
-                track_started_at = time.perf_counter()
-
-                def asr_progress(
-                    detail: dict[str, Any],
-                    *,
-                    current_index: int = index,
-                    current_track: dict[str, Any] = track,
-                    current_step: str = step,
-                    current_stats: dict[str, float] = track_stats,
-                ) -> None:
-                    elapsed = max(0.0, time.perf_counter() - track_started_at)
-                    duration = float(current_stats.get("duration_seconds") or 0.0)
-                    processed = min(duration, max(0.0, float(detail.get("processed_audio_seconds") or 0.0)))
-                    track_percent = min(99, int((processed / duration) * 100)) if duration > 0 and processed > 0 else 0
-                    eta = None
-                    if processed > 0 and duration > processed:
-                        eta = max(0.0, elapsed * ((duration - processed) / processed))
-                    overall = 20 + int(((current_index + track_percent / 100) / total_tracks) * 60)
-                    payload = {
-                        "schema_version": 1,
-                        "kind": "asr_track_progress",
-                        "phase": detail.get("phase") or "transcribing",
-                        "track_id": current_track.get("id"),
-                        "track_label": current_track.get("label") or current_track.get("id"),
-                        "track_index": current_index + 1,
-                        "track_count": total_tracks,
-                        "processed_audio_seconds": round(processed, 2),
-                        "audio_duration_seconds": round(duration, 2) if duration > 0 else None,
-                        "track_percent": track_percent,
-                        "elapsed_seconds": round(elapsed, 2),
-                        "eta_seconds": round(eta, 2) if eta is not None else None,
-                    }
-                    job_event(current_step, current_step, overall, component_outcome=payload)
-
+                asr_progress = progress.track_callback(index, total_tracks, track, step, track_stats)
                 result = self.transcribe_cached(
                     audio_path,
                     engine=engine,
@@ -417,23 +366,11 @@ class TranscriptionService:
         payload["stats"]["recording_pipeline_cache_key"] = pipeline_cache_key
         payload["stats"]["recording_pipeline_visual_input_fingerprint"] = visual_input_fingerprint
         payload["stats"]["recording_pipeline_cache_hit"] = False
-        def visual_progress(detail: dict[str, Any]) -> None:
-            if job and job.cancel_requested:
-                raise RuntimeError("Transcription job cancelled")
-            val = 88
-            current = int(detail.get("processed") or 0)
-            total = int(detail.get("total") or 0)
-            if total > 0:
-                val = 88 + int((current / total) * 2)
-            job_event(
-                "visual_processing", "visual_processing", val,
-                component_outcome=detail,
-            )
 
         if visual_intelligence_enabled:
             job_event("visual_processing", "visual_processing", 88)
             payload = self.visual.process(
-                get_services(app), recording_id, payload, progress_callback=visual_progress,
+                get_services(app), recording_id, payload, progress_callback=progress.visual_progress,
                 enabled=True,
             )
             visual_outcome = payload.get("stats", {}).get("visual_intelligence")
@@ -675,6 +612,8 @@ class TranscriptionService:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         try:
+            from local_asr_server.audio_intelligence import build_audio_intelligence
+
             intelligence = build_audio_intelligence(track_paths, payload.get("segments", []))
             store.save_intelligence(recording_id, intelligence)
             payload["segments"] = intelligence.get("segments", payload.get("segments", []))
