@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import json
-from contextlib import suppress
 import queue
 import re
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from local_asr_server.runtime.asr_transport import worker_output
 from local_asr_server.transcriber import transcribe_file_sync
 
 
@@ -68,45 +67,13 @@ class ASRProcessRunner:
         last_progress_at = 0.0
         processed_audio_seconds = 0.0
         
-        q = queue.Queue(maxsize=64)
-        stopping = threading.Event()
-
-        def drain(stream, forward):
-            try:
-                if not forward and hasattr(stream, "read"):
-                    # Drain diagnostics in bounded chunks even without newlines.
-                    while stream.read(8192):
-                        pass
-                    return
-                for line in stream:
-                    if not forward or stopping.is_set():
-                        continue
-                    while not stopping.is_set():
-                        try:
-                            q.put(line, timeout=0.1)
-                            break
-                        except queue.Full:
-                            continue
-            finally:
-                if hasattr(stream, "close"):
-                    stream.close()
-
-        t_out = threading.Thread(target=drain, args=(proc.stdout, True), daemon=True)
-        t_err = threading.Thread(target=drain, args=(proc.stderr, False), daemon=True)
-        try:
-            t_out.start()
-            t_err.start()
-            proc.stdin.write(input_data)
-            proc.stdin.close()
-            # The process can exit before the stdout reader has enqueued its
-            # final result line. Keep draining until the reader is finished,
-            # otherwise a valid result is lost in a small exit-time race.
-            while proc.poll() is None or t_out.is_alive() or not q.empty():
+        with worker_output(proc, input_data) as output:
+            while output.pending():
                 if job and job.cancel_requested:
                     raise RuntimeError("Transcription job cancelled")
                     
                 try:
-                    line = q.get_nowait()
+                    line = output.lines.get_nowait()
                     if line.strip():
                         try:
                             data = json.loads(line)
@@ -153,26 +120,7 @@ class ASRProcessRunner:
                         })
                         last_progress_at = now
                     self.sleep_func(0.1)
-        finally:
-            stopping.set()
-            # Own only this worker, including failed writes and callback exceptions.
-            if proc.poll() is None:
-                with suppress(ProcessLookupError):
-                    proc.terminate()
-                try:
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
-            with suppress(OSError):
-                proc.stdin.close()
 
-            for reader, stream in ((t_out, proc.stdout), (t_err, proc.stderr)):
-                if reader.ident is not None:
-                    reader.join(timeout=1.0)
-                elif hasattr(stream, "close"):
-                    stream.close()
-            
         if proc.returncode != 0:
             raise RuntimeError(error_msg or f"ASR process failed with exit code {proc.returncode}")
             

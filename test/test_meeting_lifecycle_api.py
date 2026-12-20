@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,6 +121,32 @@ class MeetingLifecycleApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/v1/meetings?q=Remove").json()["total"], 0)
         self.assertEqual(self.client.get("/v1/meetings?q=Remove&archived=true").json()["total"], 0)
         self.assertEqual(self.client.get(f"/v1/transcriptions/{saved['id']}").status_code, 404)
+
+    def test_sql_failure_after_staging_restores_media_exports_and_catalog(self) -> None:
+        rid = self._recorded("Rollback fixture")
+        saved = self.services.transcriptions.save(
+            {"text": "Synthetic", "segments": []}, recording_id=rid,
+        )
+        self.assertEqual(self.client.post(f"/v1/meetings/{rid}/archive").status_code, 200)
+        store = self.services.recordings
+        session = store.session_dir(rid)
+        exports = self.services.transcriptions.root
+        export = next(exports.glob(f"transcript_*_{saved['id'][:8]}.json"))
+        files = [store.audio_path(rid), session / "metadata.json", export, export.with_suffix(".txt")]
+        before = {path: path.read_bytes() for path in files}
+        with store.catalog.connection() as conn:
+            conn.execute("""
+                CREATE TRIGGER reject_fixture_delete BEFORE DELETE ON recordings
+                BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END
+            """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture rollback"):
+            store.delete_archived_meeting(rid, transcriptions_root=exports)
+        self.assertEqual({path: path.read_bytes() for path in files}, before)
+        self.assertFalse((session / ".meeting-deletion.json").exists())
+        self.assertFalse((session.parent.parent / f".meeting-deleting-{rid}").exists())
+        self.assertFalse((exports / f".meeting-exports-deleting-{rid}").exists())
+        self.assertIsNotNone(store.catalog.get_transcription(saved["id"]))
+        self.assertTrue(store.get(rid)["archived_at"])
 
     def test_merged_dependency_blocks_delete_without_corrupting_other_meetings(self) -> None:
         first_id = self._recorded("Original")

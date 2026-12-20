@@ -55,3 +55,18 @@ Close the app and use one recording root with its matching, checkpointed catalog
 Output contains only counts. Checks cover SQLite quick_check, recording identity/status and track metadata, declared local audio paths and lengths, transcript JSON/text agreement and screenshot references. Missing local assets may reflect intentional retention or a different root. This is diagnostic only. It cannot certify media content, transcript quality, or consistency of all analysis tables and does not repair or delete anything.
 
 Recording locks exist while users hold references. Text, JSON and binary writes share a temporary-file, fsync and replace path. Each file is atomic independently. The ASR runner limits queued stdout to 64 messages, discards unstructured diagnostics, and reaps only its own child on cancellation or exception. A single result can still be large. Exercise with `PYTHONPATH=src:test python3 -m unittest test_worker_lifecycle test_asr_worker test_recording_integrity`. Confirm actual memory pressure and physical audio continuity separately on the installed Mac.
+
+## Internal module boundaries
+
+This refactoring preserves the recording, job, and worker entry points. No catalog migration, settings or network changes are required.
+
+| Owner | Responsibility | Contract checks |
+| --- | --- | --- |
+| RecordingStore | Recording locks, validation, checkpoint recovery and ordering of metadata and catalog updates | test_recordings, test_recording_audio_recovery |
+| recording_files | Atomic output and stat-based digest reuse. The store releases its lock for hashing and rechecks file identity before saving. | test_recording_integrity, test_recording_module_contracts |
+| recording_deletion | Staging, SQL transaction, rollback and restart reconciliation. Archive and capture checks remain in the store. | test_meeting_lifecycle_api |
+| recording_lifecycle | Publishing each finalized track, counters, interruption and restart state | test_recording_module_contracts |
+| runtime.asr_transport | Child pipes, bounded queue, drain on exit and process cleanup. ASRProcessRunner owns messages, cancellation and result interpretation. | test_asr_transport, test_asr_worker, test_worker_lifecycle |
+| services.transcription_progress | Per-track timing, ETA, job events and visual progress. TranscriptionService owns the order of ASR, diarization, merge, enrichment and persistence. | test_transcription_progress, test_transcription_service_cache |
+
+Run contract checks against synthetic recordings and isolated catalogs only. Include failed SQL commit paths, empty part files, changed audio during hashing, early worker exit and broken pipes. Keep packaged Mac tests separate from these checks.

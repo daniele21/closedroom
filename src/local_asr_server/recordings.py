@@ -14,12 +14,13 @@ import uuid
 import hashlib
 import time
 import wave
-from contextlib import contextmanager
 from weakref import WeakValueDictionary
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from local_asr_server import recording_deletion, recording_files, recording_lifecycle
+from local_asr_server.recording_files import sha256_path as _sha256_path
 from local_asr_server.catalog import CatalogStore
 from local_asr_server.recording_storage_policy import (
     DEFAULT_RETENTION_DAYS, RETENTION_DAYS, assess_audio_cleanup,
@@ -59,14 +60,6 @@ _INTERNAL_TRACK_FIELDS = {
     "_content_sha256_inode",
     "_recovered_audio_file",
 }
-
-
-def _sha256_path(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 VALID_STATUSES = {
@@ -1527,6 +1520,14 @@ class RecordingStore:
         with intelligence_path.open("r", encoding="utf-8") as intelligence_file:
             return json.load(intelligence_file)
 
+    def _publish_tracks(self, session_dir: Path, metadata: dict[str, Any]) -> None:
+        for track in metadata["audio_tracks"]:
+            part = self._track_part_path(session_dir, track)
+            audio = self._track_audio_path(session_dir, track)
+            recording_lifecycle.publish_audio(part, audio)
+            track["audio_file"] = self._relative_track_audio_file(metadata, track)
+            recording_lifecycle.refresh_track_size(track, audio)
+
     def finalize(self, recording_id: str) -> tuple[dict[str, Any], bool]:
         with self._lock_for(recording_id):
             session_dir, metadata = self._load(recording_id)
@@ -1547,27 +1548,7 @@ class RecordingStore:
             self._write_metadata(session_dir, metadata)
             self._upsert_catalog(metadata)
 
-            for track in metadata["audio_tracks"]:
-                part_path = self._track_part_path(session_dir, track)
-                audio_path = self._track_audio_path(session_dir, track)
-                if part_path.exists():
-                    part_size = part_path.stat().st_size
-                    if part_size > 0 or not audio_path.exists():
-                        part_path.replace(audio_path)
-                    else:
-                        part_path.unlink()
-                elif audio_path.exists():
-                    pass
-                elif not audio_path.exists():
-                    # No data was written; create an empty file.
-                    audio_path.touch()
-                track["audio_file"] = self._relative_track_audio_file(metadata, track)
-                try:
-                    track["bytes_written"] = audio_path.stat().st_size
-                    if track["bytes_written"] > 0 and track.get("chunk_count", 0) == 0:
-                        track["chunk_count"] = 1
-                except OSError:
-                    pass
+            self._publish_tracks(session_dir, metadata)
 
             metadata["status"] = "recorded"
             metadata["capture_status"] = "stopped"
@@ -1596,24 +1577,7 @@ class RecordingStore:
             metadata["stopped_at"] = metadata.get("stopped_at") or _utc_now()
             metadata["completed_at"] = None
             metadata["error"] = None
-            for track in metadata["audio_tracks"]:
-                part_path = self._track_part_path(session_dir, track)
-                audio_path = self._track_audio_path(session_dir, track)
-                if part_path.exists():
-                    part_size = part_path.stat().st_size
-                    if part_size > 0 or not audio_path.exists():
-                        part_path.replace(audio_path)
-                    else:
-                        part_path.unlink()
-                elif not audio_path.exists():
-                    audio_path.touch()
-                track["audio_file"] = self._relative_track_audio_file(metadata, track)
-                try:
-                    track["bytes_written"] = audio_path.stat().st_size
-                    if track["bytes_written"] > 0 and track.get("chunk_count", 0) == 0:
-                        track["chunk_count"] = 1
-                except OSError:
-                    pass
+            self._publish_tracks(session_dir, metadata)
             self._sync_legacy_totals(metadata)
             self._write_metadata(session_dir, metadata)
             self._upsert_catalog(metadata)
@@ -1621,82 +1585,8 @@ class RecordingStore:
 
 
     def _recover_interrupted_deletions(self) -> None:
-        """Resolve staged local deletions before catalog reconciliation can reimport them."""
-        if self.catalog is None:
-            return
-        for staged in self.root.glob(".meeting-deleting-*"):
-            if not staged.is_dir():
-                continue
-            metadata_path = staged / "metadata.json"
-            manifest_path = staged / ".meeting-deletion.json"
-            try:
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                recording_id = str(uuid.UUID(str(metadata["id"])))
-                if staged.name != f".meeting-deleting-{recording_id}":
-                    raise ValueError("Staged deletion identity mismatch")
-                original = (self.root / metadata["relative_dir"]).resolve()
-                if self.root not in original.parents:
-                    raise ValueError("Staged recording path escapes storage root")
-                exports_root = Path(manifest["transcriptions_root"]).expanduser().resolve()
-                export_stage = exports_root / f".meeting-exports-deleting-{recording_id}"
-                with self.catalog.connection() as conn:
-                    row = conn.execute(
-                        "SELECT 1 FROM recordings WHERE id = ?", (recording_id,),
-                    ).fetchone()
-                if row:
-                    # SQLite did not commit deletion: restore every staged artifact.
-                    if original.exists():
-                        raise RuntimeError("Original and staged recording both exist")
-                    original.parent.mkdir(parents=True, exist_ok=True)
-                    staged.rename(original)
-                    if export_stage.exists():
-                        for file in export_stage.iterdir():
-                            destination = exports_root / file.name
-                            if destination.exists():
-                                raise RuntimeError("Cannot overwrite existing transcription export")
-                            file.rename(destination)
-                        export_stage.rmdir()
-                    (original / ".meeting-deletion.json").unlink(missing_ok=True)
-                else:
-                    # SQLite committed: a crash only interrupted filesystem cleanup.
-                    if export_stage.exists():
-                        shutil.rmtree(export_stage)
-                    shutil.rmtree(staged)
-            except Exception:
-                logger.exception("Staged meeting deletion needs manual recovery: %s", staged)
-
-        # A crash may occur after staging the export files but before the
-        # recording directory is renamed. An earlier restore may also have
-        # moved the recording back before completing export recovery.
-        for manifest_path in self.root.glob("*/*/.meeting-deletion.json"):
-            session_dir = manifest_path.parent
-            try:
-                metadata = json.loads((session_dir / "metadata.json").read_text(encoding="utf-8"))
-                recording_id = str(uuid.UUID(str(metadata["id"])))
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                export_root = Path(manifest["transcriptions_root"]).expanduser().resolve()
-                export_stage = export_root / f".meeting-exports-deleting-{recording_id}"
-                with self.catalog.connection() as conn:
-                    existing = conn.execute(
-                        "SELECT 1 FROM recordings WHERE id = ?", (recording_id,),
-                    ).fetchone()
-                if not existing:
-                    # A deletion that committed before recovering this metadata.
-                    if export_stage.exists():
-                        shutil.rmtree(export_stage)
-                    shutil.rmtree(session_dir)
-                    continue
-                if export_stage.exists():
-                    for staged_file in export_stage.iterdir():
-                        destination = export_root / staged_file.name
-                        if destination.exists():
-                            raise RuntimeError("Cannot overwrite transcription during recovery")
-                        staged_file.rename(destination)
-                    export_stage.rmdir()
-                manifest_path.unlink(missing_ok=True)
-            except Exception:
-                logger.exception("Meeting deletion precommit recovery failed: %s", session_dir)
+        if self.catalog is not None:
+            recording_deletion.recover_deletions(self.root, self.catalog)
 
     def delete_archived_meeting(self, recording_id: str, *, transcriptions_root: Path) -> None:
         """Permanently purge one archived meeting and its exclusive local artifacts.
@@ -1713,155 +1603,10 @@ class RecordingStore:
                 raise RecordingConflict("Meeting is still capturing or transcribing")
             if self.catalog is None:
                 raise RecordingConflict("Meeting catalog unavailable")
-            root = session_dir.parent.parent.resolve()
-            export_root = transcriptions_root.expanduser().resolve()
-            staged = root / f".meeting-deleting-{recording_id}"
-            export_stage = export_root / f".meeting-exports-deleting-{recording_id}"
-            if staged.exists() or export_stage.exists():
-                raise RecordingConflict("Pending deletion recovery must finish first")
-
-            moved_exports: list[Path] = []
-            moved_session = False
-            committed = False
-            try:
-                with self.catalog.connection() as conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    existing = conn.execute(
-                        "SELECT 1 FROM recordings WHERE id = ?", (recording_id,),
-                    ).fetchone()
-                    if existing is None:
-                        raise RecordingConflict("Meeting catalog out of sync")
-                    transcripts = conn.execute(
-                        "SELECT id, file_name, merged_into, merged_sources FROM transcriptions "
-                        "WHERE recording_id = ?",
-                        (recording_id,),
-                    ).fetchall()
-                    transcript_ids = {row["id"] for row in transcripts}
-                    if any(row["merged_into"] or row["merged_sources"] for row in transcripts):
-                        raise RecordingConflict("Separate merged transcriptions before deleting this meeting")
-                    for row in conn.execute(
-                        "SELECT id, merged_sources FROM transcriptions "
-                        "WHERE recording_id != ? AND merged_sources IS NOT NULL",
-                        (recording_id,),
-                    ):
-                        sources = json.loads(row["merged_sources"] or "[]")
-                        if any(
-                            source.get("id") in transcript_ids
-                            or source.get("recording_id") == recording_id
-                            for source in sources if isinstance(source, dict)
-                        ):
-                            raise RecordingConflict("Meeting is used by a merged transcription")
-
-                    owned_analysis = conn.execute(
-                        "SELECT id, transcription_id, scope_type, scope_id, recording_id, source_ids_json "
-                        "FROM analysis_runs",
-                    ).fetchall()
-                    def owns_analysis(row) -> bool:
-                        return (
-                            row["recording_id"] == recording_id
-                            or (row["scope_type"] == "recording" and row["scope_id"] == recording_id)
-                            or row["transcription_id"] in transcript_ids
-                        )
-                    for row in owned_analysis:
-                        sources = json.loads(row["source_ids_json"] or "[]")
-                        if (
-                            not owns_analysis(row)
-                            and isinstance(sources, list)
-                            and (recording_id in sources or any(tid in sources for tid in transcript_ids))
-                        ):
-                            raise RecordingConflict("Meeting is referenced by shared analysis")
-
-                    jobs = conn.execute(
-                        "SELECT id, scope_type, scope_id, status, payload_json, result_json FROM jobs",
-                    ).fetchall()
-                    owned_job_ids = {
-                        row["id"] for row in jobs
-                        if (row["scope_type"] == "recording" and row["scope_id"] == recording_id)
-                        or (row["scope_type"] == "transcription" and row["scope_id"] in transcript_ids)
-                    }
-                    from local_asr_server.jobs.models import ACTIVE_JOB_STATUSES
-                    active_statuses = set(ACTIVE_JOB_STATUSES)
-                    if any(row["id"] in owned_job_ids and row["status"] in active_statuses for row in jobs):
-                        raise RecordingConflict("Wait for active meeting processing to finish")
-                    for row in jobs:
-                        if row["id"] in owned_job_ids:
-                            continue
-                        content = (row["payload_json"] or "") + (row["result_json"] or "")
-                        if recording_id in content or any(tid in content for tid in transcript_ids):
-                            raise RecordingConflict("Meeting is referenced by shared processing")
-                    for link in conn.execute("SELECT parent_job_id, child_job_id FROM job_links"):
-                        if (link["parent_job_id"] in owned_job_ids) != (link["child_job_id"] in owned_job_ids):
-                            raise RecordingConflict("Meeting is part of shared job processing")
-
-                    exports = []
-                    for row in transcripts:
-                        name = row["file_name"]
-                        if not name:
-                            continue
-                        file_path = export_root / name
-                        if (
-                            Path(name).name != name or not name.startswith("transcript_")
-                            or not name.endswith(".json") or file_path.is_symlink()
-                        ):
-                            raise RecordingConflict("Unsafe transcription export path")
-                        exports.extend([file_path, file_path.with_suffix(".txt")])
-                    self._write_json_atomic(
-                        session_dir / ".meeting-deletion.json",
-                        {"transcriptions_root": str(export_root)},
-                    )
-                    existing_exports = [path for path in exports if path.exists()]
-                    if existing_exports:
-                        export_stage.mkdir(parents=True)
-                        for path in existing_exports:
-                            if path.is_symlink():
-                                raise RecordingConflict("Unsafe transcription export link")
-                            path.rename(export_stage / path.name)
-                            moved_exports.append(path)
-                    session_dir.rename(staged)
-                    moved_session = True
-
-                    for row in owned_analysis:
-                        if owns_analysis(row):
-                            conn.execute("DELETE FROM analysis_runs WHERE id = ?", (row["id"],))
-                    for job_id in owned_job_ids:
-                        conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-                    conn.execute("DELETE FROM transcriptions WHERE recording_id = ?", (recording_id,))
-                    conn.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
-                    # Cache values may contain data from this meeting without provenance.
-                    conn.execute("DELETE FROM analysis_cache")
-                committed = True
-            except Exception:
-                if not committed:
-                    # Best effort immediate rollback. Startup recovery is the
-                    # durable fallback for a crash or an incomplete filesystem rollback.
-                    if moved_session and staged.exists() and not session_dir.exists():
-                        try:
-                            staged.rename(session_dir)
-                        except OSError:
-                            logger.exception("Could not restore staged meeting %s", recording_id)
-                    if export_stage.exists():
-                        for path in moved_exports:
-                            candidate = export_stage / path.name
-                            if candidate.exists() and not path.exists():
-                                try:
-                                    candidate.rename(path)
-                                except OSError:
-                                    logger.exception("Could not restore transcript export %s", path)
-                        try:
-                            export_stage.rmdir()
-                        except OSError:
-                            pass
-                    if session_dir.exists():
-                        (session_dir / ".meeting-deletion.json").unlink(missing_ok=True)
-                raise
-            # Keep the staged manifest until export cleanup has succeeded.
-            for path in (export_stage, staged):
-                if path.exists():
-                    try:
-                        shutil.rmtree(path)
-                    except OSError:
-                        # Never re-expose staged data. The next startup will finish it.
-                        logger.exception("Deferred staged deletion cleanup: %s", path)
+            recording_deletion.purge_session(
+                session_dir, recording_id, transcriptions_root=transcriptions_root,
+                catalog=self.catalog, write_json=self._write_json_atomic, conflict=RecordingConflict,
+            )
 
     def interrupt_capture(self, recording_id: str) -> dict[str, Any]:
         """Stop the capture lifecycle without discarding already committed data."""
@@ -1871,12 +1616,7 @@ class RecordingStore:
             if metadata["status"] not in {"recording", "finalizing"}:
                 return self.public_metadata(metadata)
             has_audio = self._has_recoverable_audio(session_dir, metadata)
-            metadata["status"] = "recoverable" if has_audio else "interrupted"
-            metadata["capture_status"] = "stopped"
-            metadata["stopped_at"] = metadata.get("stopped_at") or _utc_now()
-            metadata["error"] = metadata.get("error") or "Native capture interrupted; session data preserved"
-            if not has_audio:
-                metadata["completed_at"] = _utc_now()
+            recording_lifecycle.mark_interrupted(metadata, has_audio, now=_utc_now, restart=False)
             self._write_metadata(session_dir, metadata)
             self._upsert_catalog(metadata)
             return self.public_metadata(metadata)
@@ -1991,23 +1731,14 @@ class RecordingStore:
             if not audio_path.exists():
                 raise RecordingConflict(f"Track {track_id} does not have finalized audio")
             before = audio_path.stat()
-            cached = str(track.get("_content_sha256") or "")
-            if (
-                cached
-                and int(track.get("_content_sha256_size") or -1) == before.st_size
-                and int(track.get("_content_sha256_mtime_ns") or -1) == before.st_mtime_ns
-                and int(track.get("_content_sha256_inode") or -1) == before.st_ino
-            ):
+            cached = recording_files.cached_digest(track, before)
+            if cached:
                 return cached
 
         # Do not keep the recording lock while scanning a potentially multi-hour file.
         digest = _sha256_path(audio_path)
         after = audio_path.stat()
-        if (after.st_size, after.st_mtime_ns, after.st_ino) != (
-            before.st_size,
-            before.st_mtime_ns,
-            before.st_ino,
-        ):
+        if recording_files.identity(after) != recording_files.identity(before):
             raise RecordingConflict(f"Track {track_id} changed while computing its content hash")
 
         with self._lock_for(recording_id):
@@ -2016,16 +1747,9 @@ class RecordingStore:
             track = self._track_for(metadata, track_id)
             current_path = self._track_audio_path(session_dir, track)
             current = current_path.stat()
-            if (current.st_size, current.st_mtime_ns, current.st_ino) != (
-                after.st_size,
-                after.st_mtime_ns,
-                after.st_ino,
-            ):
+            if recording_files.identity(current) != recording_files.identity(after):
                 raise RecordingConflict(f"Track {track_id} changed before its content hash could be persisted")
-            track["_content_sha256"] = digest
-            track["_content_sha256_size"] = current.st_size
-            track["_content_sha256_mtime_ns"] = current.st_mtime_ns
-            track["_content_sha256_inode"] = current.st_ino
+            recording_files.remember_digest(track, current, digest)
             self._write_metadata(session_dir, metadata)
             self._upsert_catalog(metadata)
         return digest
@@ -2362,18 +2086,7 @@ class RecordingStore:
             raise RecordingConflict(f"Invalid status: {metadata['status']}")
         self._write_json_atomic(session_dir / "metadata.json", metadata)
 
-    @staticmethod
-    @contextmanager
-    def _atomic_output(path: Path, *, binary: bool = False):
-        temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with temp_path.open("wb" if binary else "w", encoding=None if binary else "utf-8") as output:
-                yield output
-                output.flush()
-                os.fsync(output.fileno())
-            temp_path.replace(path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+    _atomic_output = staticmethod(recording_files.atomic_output)
 
     def _write_json_atomic(self, path: Path, data: dict[str, Any]) -> None:
         with self._atomic_output(path) as output:
@@ -2461,15 +2174,8 @@ class RecordingStore:
                     metadata = json.load(metadata_file)
                 metadata = self._ensure_tracks(metadata)
                 if metadata.get("status") in {"recording", "finalizing"}:
-                    if self._has_recoverable_audio(metadata_path.parent, metadata):
-                        metadata["status"] = "recoverable"
-                        metadata["stopped_at"] = metadata.get("stopped_at") or _utc_now()
-                        metadata["error"] = "Server restarted before recording was stopped"
-                    else:
-                        metadata["status"] = "interrupted"
-                        metadata["stopped_at"] = metadata.get("stopped_at") or _utc_now()
-                        metadata["completed_at"] = _utc_now()
-                        metadata["error"] = "Server restarted before any audio chunk was committed"
+                    has_audio = self._has_recoverable_audio(metadata_path.parent, metadata)
+                    recording_lifecycle.mark_interrupted(metadata, has_audio, now=_utc_now, restart=True)
                     self._write_metadata(metadata_path.parent, metadata)
                     self._upsert_catalog(metadata)
             except (OSError, json.JSONDecodeError, KeyError):
