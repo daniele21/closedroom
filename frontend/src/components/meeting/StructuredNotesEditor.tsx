@@ -462,11 +462,11 @@ export function StructuredNotesEditor({
       )}
 
       {showSummary && generated.summary?.text && (
-        <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+        <section className="rounded-2xl border border-accent/20 bg-accent-soft p-4">
+          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-accent">
             {lang === 'it' ? 'Sintesi' : 'Summary'}
           </h4>
-          <div className="rounded-xl border border-border-subtle bg-bg-surface/50 p-4">
+          <div className="space-y-2">
             <div className="flex flex-wrap items-start gap-2">
               <p className="min-w-0 flex-1 text-sm leading-relaxed text-text-primary">{generated.summary.text}</p>
               <EvidenceBasis basis={generated.summary.evidence_basis} lang={lang} />
@@ -481,36 +481,38 @@ export function StructuredNotesEditor({
         </section>
       )}
 
-      {showActions && (
-        <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
-            {lang === 'it' ? 'Azioni' : 'Actions'}
-          </h4>
-          <div className="flex flex-col gap-2">
-            {actions.length ? actions.map((item) => renderItem('action', item)) : (
-              <p className="rounded-xl border border-border-subtle bg-bg-surface/30 px-4 py-3 text-xs text-text-muted">
-                {lang === 'it' ? 'Nessuna azione identificata.' : 'No actions identified.'}
-              </p>
-            )}
-          </div>
-        </section>
-      )}
+      <div className={showActions && showDecisions ? 'grid gap-5 xl:grid-cols-2' : 'contents'}>
+        {showDecisions && (
+          <section className="min-w-0">
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+              {lang === 'it' ? 'Decisioni' : 'Decisions'} · {decisions.length}
+            </h4>
+            <div className="flex flex-col gap-2">
+              {decisions.length ? decisions.map((item) => renderItem('decision', item)) : (
+                <p className="rounded-xl border border-border-subtle bg-bg-surface/30 px-4 py-3 text-xs text-text-muted">
+                  {lang === 'it' ? 'Nessuna decisione identificata.' : 'No decisions identified.'}
+                </p>
+              )}
+            </div>
+          </section>
+        )}
 
-      {showDecisions && (
-        <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
-            {lang === 'it' ? 'Decisioni' : 'Decisions'}
-          </h4>
-          <div className="flex flex-col gap-2">
-            {decisions.length ? decisions.map((item) => renderItem('decision', item)) : (
-              <p className="rounded-xl border border-border-subtle bg-bg-surface/30 px-4 py-3 text-xs text-text-muted">
-                {lang === 'it' ? 'Nessuna decisione identificata.' : 'No decisions identified.'}
-              </p>
-            )}
-          </div>
-        </section>
-      )}
+        {showActions && (
+          <section className="min-w-0">
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+              {lang === 'it' ? 'Azioni' : 'Actions'} · {actions.length}
+            </h4>
+            <div className="flex flex-col gap-2">
+              {actions.length ? actions.map((item) => renderItem('action', item)) : (
+                <p className="rounded-xl border border-border-subtle bg-bg-surface/30 px-4 py-3 text-xs text-text-muted">
+                  {lang === 'it' ? 'Nessuna azione identificata.' : 'No actions identified.'}
+                </p>
+              )}
+            </div>
+          </section>
+        )}
 
+      </div>
       {missingConflicts.length > 0 && (
         <section data-note-conflict="item-missing">
           <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-warning">

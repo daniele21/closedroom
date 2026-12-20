@@ -119,7 +119,7 @@ export function SpeakerDiarizationEditor({
 
   const visible = rows.filter((r) =>
     !r.sourceOnly &&
-    (showHidden || (r.status !== 'merged' && r.status !== 'excluded')) &&
+    r.status !== 'merged' && (showHidden || r.status !== 'excluded') &&
     (filter === 'all' || r.status !== 'accepted'),
   );
   const selected = visible.find((r) => r.cluster === selectedCluster) || visible[0] || null;
@@ -323,12 +323,14 @@ export function SpeakerDiarizationEditor({
         <div>
           <h3 className="text-base font-semibold text-text-primary">{tr('Voci', 'Voices')}</h3>
           <p className="mt-1 text-sm text-text-secondary">
-            {tr('Ascolta e identifica le persone del meeting.', 'Listen and identify the people in the meeting.')}
+            {tr('Ascolta un campione o seleziona un nome per controllare la voce.', 'Play a sample or select a name to review that voice.')}
           </p>
-          <p className="mt-2 text-xs text-text-muted" aria-live="polite">
-            {confirmed} / {active.length} {tr('voci confermate', 'voices confirmed')}
-            {pending > 0 && ' · ' + pending + tr(' da identificare', ' to identify')}
-          </p>
+          {active.length > 0 && (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-medium text-text-primary" aria-live="polite">
+              {pending === 0 && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              {confirmed} / {active.length} {tr('voci confermate', 'voices confirmed')}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {review?.undo && !readOnly && (
@@ -364,18 +366,26 @@ export function SpeakerDiarizationEditor({
         </p>
       ) : (
         <>
-          <div className="mb-3 flex flex-wrap items-center gap-1">
+          <div role="group" aria-label={tr('Filtra voci', 'Filter voices')} className="mb-3 flex flex-wrap items-center gap-1">
             <button type="button" onClick={() => setFilter('all')} aria-pressed={filter === 'all'}
               className={'min-h-9 rounded-lg px-3 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-border-focus ' +
                 (filter === 'all' ? 'bg-accent/15 font-semibold text-text-primary' : 'text-text-secondary hover:bg-bg-elevated')}>
               {tr('Tutte le voci', 'All voices')}
             </button>
-            <button type="button" onClick={() => setFilter('pending')} aria-pressed={filter === 'pending'}
+            <button type="button" onClick={() => { setShowHidden(false); setFilter('pending'); }} aria-pressed={filter === 'pending'}
               className={'min-h-9 rounded-lg px-3 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-border-focus ' +
                 (filter === 'pending' ? 'bg-accent/15 font-semibold text-text-primary' : 'text-text-secondary hover:bg-bg-elevated')}>
               {tr('Da identificare', 'To identify')}{pending > 0 ? ` · ${pending}` : ''}
             </button>
           </div>
+          {filter === 'pending' && pending === 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-bg-surface p-3 text-sm text-text-secondary">
+              <span role="status">{tr('Nessuna voce da identificare.', 'No voices left to identify.')}</span>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setFilter('all')}>
+                {tr('Mostra tutte', 'Show all')}
+              </Button>
+            </div>
+          )}
           <SpeakerTimeline
             transcription={transcription}
             recordingId={meetingId}
@@ -406,7 +416,7 @@ export function SpeakerDiarizationEditor({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h4 className="truncate text-base font-semibold text-text-primary"
+                    <h4 className="break-words text-base font-semibold text-text-primary [overflow-wrap:anywhere]"
                       data-speaker-confirmed-name={selected.status === 'accepted' && !renameOpen ? 'true' : undefined}>
                       {selected.name}
                     </h4>
@@ -446,16 +456,17 @@ export function SpeakerDiarizationEditor({
                   </p>
                 </div>
                 {canEdit && selected.status !== 'excluded' && selected.status !== 'merged' && (
-                  <Button variant="ghost" size="sm" onClick={() => setShowActions((value) => !value)}
-                    aria-label={tr('Gestisci questa voce', 'Manage this voice')}>
-                    <MoreHorizontal className="h-5 w-5" />
+                  <Button variant="ghost" size="sm" onClick={() => { setShowActions(!showActions); setAction('none'); setMergeTarget(''); }}
+                    aria-label={tr('Gestisci questa voce', 'Manage this voice')} aria-expanded={showActions || action !== 'none'}>
+                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                    {tr('Gestisci', 'Manage')}
                   </Button>
                 )}
               </div>
 
-              <div className="mt-4 rounded-lg border border-border-subtle bg-bg-surface p-3">
+              <div className="mt-3 border-t border-border-subtle pt-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="primary" disabled={!currentSample} onClick={() => {
+                  <Button variant="secondary" disabled={!currentSample} onClick={() => {
                     if (!currentSample) return;
                     if (playback.state.mode === 'sample' && playback.state.current?.start === currentSample.start &&
                       playback.state.current?.track_id === currentSample.track_id) playback.toggle();
@@ -551,8 +562,8 @@ export function SpeakerDiarizationEditor({
                 </div>
               )}
 
-              <div className="mt-4 border-t border-border-subtle pt-4">
-                <Button variant="secondary" onClick={() => void playSelectedTurns()}
+              <div className="mt-3 border-t border-border-subtle pt-3">
+                <Button variant="secondary" size="sm" onClick={() => void playSelectedTurns()}
                   disabled={!selected || selected.sourceOnly || selected.status === 'excluded' || selected.status === 'merged'}>
                   <Headphones className="h-4 w-4" aria-hidden="true" />
                   {tr('Ascolta i suoi interventi', 'Listen to this speaker’s turns')}

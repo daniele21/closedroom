@@ -39,6 +39,7 @@ import {
 } from '../components/workspace/MeetingWorkspace';
 import { EmptyStateHero } from '../components/ui/EmptyStateHero';
 import {
+  type InsightItem,
   TimeRangeState,
   extractActionItems,
   extractDecisions,
@@ -76,29 +77,66 @@ function ViewAllLink({ onClick, label }: { onClick: () => void; label: string })
   );
 }
 
-function InsightPreviewCard({
-  text,
-  meta,
-  onClick,
-  variant = 'default',
+function DashboardInsights({
+  id, title, icon, items, empty, viewAll, onViewAll, onSource, tooltip,
 }: {
-  text: string;
-  meta?: string;
-  onClick?: () => void;
-  variant?: 'default' | 'warning';
+  id: 'open-actions' | 'decision-log' | 'risk-panel';
+  title: string;
+  icon: typeof ListChecks;
+  items: InsightItem[];
+  empty: string;
+  viewAll: string;
+  onViewAll: () => void;
+  onSource: (meetingId: string) => void;
+  tooltip?: string;
 }) {
+  const { lang, t } = useTranslation();
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <section
       className={cn(
-        'insight-card-compact w-full text-left',
-        variant === 'warning' && 'border-warning/20 bg-warning/5 hover:border-warning/40 hover:bg-warning/10',
+        'flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0',
+        id === 'open-actions' ? 'theme-tasks' : id === 'decision-log' ? 'theme-decisions' : 'theme-risks',
       )}
+      data-tour={id}
+      aria-label={title}
     >
-      <p className="line-clamp-2 text-sm leading-snug text-text-primary">{text}</p>
-      {meta && <p className="mt-1 truncate text-xs text-text-muted">{meta}</p>}
-    </button>
+      <SectionHeader icon={icon} title={title} tooltip={tooltip} />
+      {items.length === 0 ? (
+        <p className="text-xs text-text-muted">{empty}</p>
+      ) : (
+        <>
+          <ul className="space-y-2">
+            {items.slice(0, id === 'open-actions' ? 3 : 2).map((item) => {
+              const metadata = [
+                item.owner,
+                item.dueDate && `${t('workspace.dueDateLabel')} ${item.dueDate}`,
+                item.priority || item.severity,
+              ].filter(Boolean).join(' · ');
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="group w-full rounded-lg px-2 py-2 text-left hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+                    onClick={() => onSource(item.sourceId)}
+                  >
+                    <span className="line-clamp-2 break-words text-sm font-medium leading-snug text-text-primary">{item.text}</span>
+                    {metadata && <span className="mt-1 block break-words text-xs text-text-secondary">{metadata}</span>}
+                    <span className="mt-1 flex items-center text-xs text-accent group-hover:underline">
+                      <span className="sr-only">{lang === 'it' ? 'Apri riunione' : 'Open meeting'} </span>
+                      <span className="truncate">{item.sourceTitle}</span>
+                      <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="px-2">
+            <ViewAllLink onClick={onViewAll} label={viewAll} />
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -447,35 +485,28 @@ export default function DashboardPage({
                 </button>
               </Tooltip>
 
-              <Tooltip content={lang === 'it' ? 'Dettagli tecnici' : 'Technical status'}>
-                <button
-                  type="button"
-                  onClick={() => setTechDetailsOpen(true)}
-                  aria-label={lang === 'it' ? 'Apri dettagli tecnici' : 'Open technical status'}
-                  className="pressable rounded-xl border border-transparent p-2 text-text-muted transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                >
-                  <Info className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </Tooltip>
+
             </div>
           </div>
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
+      <div className={cn(
+        'grid min-w-0 grid-cols-1 items-start gap-5',
+        periodMeetings.length > 0 && 'xl:grid-cols-[minmax(0,2fr)_minmax(19rem,1fr)]',
+      )}>
         <div className="flex min-w-0 flex-col gap-4">
           <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-audio" data-tour="today-meetings">
             <div className="flex items-center justify-between gap-3">
               <SectionHeader
                 icon={FileAudio}
-                title={t('dashboard.meetingsTitle')}
-                description={t('dashboard.meetingsDesc')}
+                title={`${t('dashboard.meetingsTitle')} · ${periodMeetings.length}`}
                 tooltip={t('dashboard.meetingsTooltip')}
               />
               {periodMeetings.length > 3 && (
                 <ViewAllLink
                   onClick={openLibrary}
-                  label={`${t('demo.viewAllMeetings').replace('→', '')}(${periodMeetings.length}) →`}
+                  label={t('demo.viewAllMeetings')}
                 />
               )}
             </div>
@@ -511,125 +542,67 @@ export default function DashboardPage({
                     demoMode={demoMode}
                   />
                 ))}
-                {periodMeetings.length > 3 && (
-                  <button
-                    type="button"
-                    onClick={openLibrary}
-                    className="rounded-xl border border-dashed border-border-subtle py-3 text-center text-xs font-semibold text-text-muted transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                  >
-                    {lang === 'it'
-                      ? `+ ${periodMeetings.length - 3} altri meeting`
-                      : `+ ${periodMeetings.length - 3} more meetings`}
-                  </button>
-                )}
               </div>
             )}
           </section>
+          {digestItems.length > 0 && (
+            <details data-today-digest="true" className="rounded-xl border border-border-subtle bg-bg-surface/40">
+              <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus">
+                {t('dashboard.digestTitle')} ({digestItems.length})
+              </summary>
+              <div className="px-3 pb-3">
+                <DigestPanel items={digestItems.slice(0, 2)} title={t('dashboard.digestTitle')} />
+              </div>
+            </details>
+          )}
         </div>
-
-        {digestItems.length > 0 && (
-          <details data-today-digest="true" className="rounded-xl border border-border-subtle bg-bg-surface/40">
-            <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus">
-              {t('dashboard.digestTitle')} ({digestItems.length})
-            </summary>
-            <div className="px-3 pb-3">
-              <DigestPanel items={digestItems.slice(0, 2)} title={t('dashboard.digestTitle')} />
-            </div>
-          </details>
+        {periodMeetings.length > 0 && (
+          <div className="min-w-0 divide-y divide-border-subtle rounded-2xl border border-border-subtle bg-bg-surface p-4">
+            <DashboardInsights
+              id="open-actions"
+              icon={ListChecks}
+              title={t('dashboard.statOpenActions')}
+              tooltip={t('dashboard.openActionsTooltip')}
+              items={actionItems}
+              empty={t('workspace.emptyActionsTitle')}
+              viewAll={t('demo.viewAllActions')}
+              onViewAll={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+            <DashboardInsights
+              id="decision-log"
+              icon={Target}
+              title={t('dashboard.decisionsTitle')}
+              tooltip={t('dashboard.decisionsTooltip')}
+              items={decisions}
+              empty={t('workspace.emptyDecisionsTitle')}
+              viewAll={t('demo.viewAllDecisions')}
+              onViewAll={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+            <DashboardInsights
+              id="risk-panel"
+              icon={ShieldAlert}
+              title={t('dashboard.risksTitle')}
+              tooltip={t('dashboard.risksDesc')}
+              items={risks}
+              empty={t('workspace.emptyRisksTitle')}
+              viewAll={t('demo.viewAllRisks')}
+              onViewAll={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+          </div>
         )}
-      </section>
+      </div>
 
-      {(periodMeetings.length > 0 || actionItems.length > 0 || decisions.length > 0 || risks.length > 0) && (
-        <section className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-          <section
-            className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-tasks"
-            data-tour="open-actions"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader
-                icon={ListChecks}
-                title={t('dashboard.statOpenActions')}
-                description={t('dashboard.openActionsDesc')}
-                tooltip={t('dashboard.openActionsTooltip')}
-              />
-              {actionItems.length > 3 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllActions')}
-                />
-              )}
-            </div>
-
-            {actionItems.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyActionsTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {actionItems.slice(0, 3).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={[item.owner, item.dueDate ? `${t('workspace.dueDateLabel')} ${item.dueDate}` : '', item.priority, item.sourceTitle].filter(Boolean).join(' · ')}
-                    onClick={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-decisions" data-tour="decision-log">
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader icon={Target} title={t('dashboard.decisionsTitle')} description={t('dashboard.decisionsDesc')} />
-              {decisions.length > 2 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllDecisions')}
-                />
-              )}
-            </div>
-            {decisions.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyDecisionsTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {decisions.slice(0, 2).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={item.sourceTitle}
-                    onClick={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-risks" data-tour="risk-panel">
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader icon={ShieldAlert} title={t('dashboard.risksTitle')} description={t('dashboard.risksDesc')} />
-              {risks.length > 2 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllRisks')}
-                />
-              )}
-            </div>
-            {risks.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyRisksTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {risks.slice(0, 2).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={item.sourceTitle}
-                    variant="warning"
-                    onClick={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        </section>
-      )}
+      <button
+        type="button"
+        onClick={() => setTechDetailsOpen(true)}
+        className="flex items-center gap-1.5 self-start rounded-lg px-2 py-2 text-xs text-text-muted hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus"
+      >
+        <Info className="h-4 w-4" aria-hidden="true" />
+        {lang === 'it' ? 'Dettagli tecnici' : 'Technical status'}
+      </button>
 
       <InsightDetailDialog
         dataTour="insight-detail-dialog-content"

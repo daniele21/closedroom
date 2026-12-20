@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { Bookmark, ChevronDown, Images, Loader2 } from 'lucide-react';
 import type { RecordingNote, RecordingScreenshot } from '../../api/apiClient';
 import type { VisualManualScreenshotGroup } from '../../api/visualIntelligence';
@@ -35,44 +36,76 @@ export function MeetingSourcesGallery({
   onOpenScreenshot, onSeek, onToggleShowAll, onReloadScreenshots,
 }: MeetingSourcesGalleryProps) {
   const loadScreenshots = onReloadScreenshots;
+  const [filter, setFilter] = useState<'all' | 'notes' | 'screenshots'>('all');
+  const hasImages = screenshotsState === 'ready' && savedScreenshotCount > 0;
+  const canFilter = hasImages && notes.length > 0;
+  const active = canFilter ? filter : 'all';
+  const filters = [
+    ['all', lang === 'it' ? 'Tutte' : 'All', notes.length + savedScreenshotCount],
+    ['notes', lang === 'it' ? 'Note' : 'Notes', notes.length],
+    ['screenshots', lang === 'it' ? 'Screenshot' : 'Screenshots', savedScreenshotCount],
+  ] as const;
+  const timeline = useMemo(() => {
+    const noteItems = active === 'screenshots' ? [] : notes.map(note => ({ time: note.timestamp, note }));
+    const images = !hasImages || active === 'notes' ? [] : visibleKeyMoments.map(moment => ({
+      time: moment.group?.start ?? moment.shot.timestamp, moment,
+    }));
+    return [...noteItems, ...images].sort((a, b) => a.time - b.time);
+  }, [active, hasImages, notes, visibleKeyMoments]);
+  const renderNote = (note: RecordingNote) => (
+    <button
+      key={`note-${note.note_id}`}
+      type="button"
+      onClick={() => onSeek(note.timestamp)}
+      className="flex w-full gap-3 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-left text-xs text-text-secondary hover:border-border-focus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+      aria-label={`${lang === 'it' ? 'Vai alla nota' : 'Seek note'} ${screenshotTimestampLabel(note.timestamp)}`}
+      data-meeting-user-note-id={note.note_id}
+    >
+      <span className="shrink-0 font-mono text-accent">{screenshotTimestampLabel(note.timestamp)}</span>
+      <span className="min-w-0 whitespace-pre-wrap break-words">{note.text}</span>
+    </button>
+  );
   return (
     <section data-meeting-notes-sources="true" aria-labelledby="meeting-sources-heading" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="meeting-sources-heading" className="text-sm font-semibold text-text-primary">
           {lang === 'it' ? 'Note e fonti' : 'Notes and sources'}
         </h2>
-        <span className="text-xs text-text-muted">
-          {notes.length} {lang === 'it' ? 'note' : 'notes'} · {savedScreenshotCount} screenshot
-        </span>
+        {canFilter && (
+          <div role="group" aria-label={lang === 'it' ? 'Filtra fonti' : 'Filter sources'} className="flex flex-wrap gap-1">
+            {filters.map(([id, label, count]) => (
+              <button
+                key={id}
+                type="button"
+                data-source-filter={id}
+                aria-pressed={active === id}
+                onClick={() => setFilter(id)}
+                className={cn(
+                  'rounded-lg px-3 py-2 text-xs font-medium focus-visible:ring-2 focus-visible:ring-border-focus',
+                  active === id ? 'bg-accent/10 text-accent' : 'text-text-secondary hover:bg-bg-hover',
+                )}
+              >
+                {label} · {count}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-      <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)]">
-
+      {(!hasImages || active === 'notes') && (
         <section aria-label={lang === 'it' ? 'Note del meeting' : 'Meeting notes'} className="min-w-0 rounded-xl border border-border-subtle bg-bg-elevated p-4" data-meeting-user-notes="true">
           <h3 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Note prese durante il meeting' : 'Notes captured during the meeting'} <span className="text-text-muted">({notes.length})</span></h3>
           {notes.length === 0 ? (
             <p className="mt-3 text-xs text-text-muted">
-              {lang === 'it' ? 'Nessuna nota manuale. Gli screenshot restano disponibili anche senza trascrizione.' : 'No manual notes. Screenshots remain available without a transcript.'}
+              {lang === 'it' ? 'Nessuna nota manuale.' : 'No manual notes.'}
             </p>
           ) : (
-            <div className="mt-3 max-h-72 space-y-2 overflow-auto">
-              {[...notes].sort((left, right) => left.timestamp - right.timestamp).map((note) => (
-                <button
-                  key={note.note_id}
-                  type="button"
-                  onClick={() => onSeek(note.timestamp)}
-                  className="flex w-full gap-3 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-left text-xs text-text-secondary hover:border-border-focus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                  aria-label={`${lang === 'it' ? 'Vai alla nota' : 'Seek note'} ${screenshotTimestampLabel(note.timestamp)}`}
-                  data-meeting-user-note-id={note.note_id}
-                >
-                  <span className="shrink-0 font-mono text-accent">{screenshotTimestampLabel(note.timestamp)}</span>
-                  <span className="min-w-0 whitespace-pre-wrap break-words">{note.text}</span>
-                </button>
-              ))}
+            <div className="mt-3 space-y-2">
+              {timeline.map(item => 'note' in item && renderNote(item.note))}
             </div>
           )}
         </section>
-
-        <div className="min-w-0">
+      )}
+      <div className="min-w-0">
         {screenshotsState === 'loading' && (
           <section
             className="rounded-xl border border-border-subtle bg-bg-surface/40 px-4 py-4"
@@ -109,7 +142,7 @@ export function MeetingSourcesGallery({
           </section>
         )}
 
-        {screenshotsState === 'ready' && savedScreenshotCount > 0 && (
+        {hasImages && active !== 'notes' && (
           <section
             data-meeting-screenshot-gallery="true"
             data-key-moments="true"
@@ -128,8 +161,8 @@ export function MeetingSourcesGallery({
                   </div>
                   <p className="mt-0.5 max-w-2xl text-[11px] leading-relaxed text-text-muted">
                     {lang === 'it'
-                      ? 'Momenti che hai segnato durante il meeting. ClosedRoom li collega al transcript e all’audio senza registrare lo schermo in continuo.'
-                      : 'Moments you marked during the meeting. ClosedRoom connects them to the transcript and audio without continuous screen recording.'}
+                      ? 'Apri uno screenshot per vedere il contesto. Gli scatti simili possono essere raggruppati.'
+                      : 'Open a screenshot to see its context. Similar captures can be grouped.'}
                   </p>
                 </div>
               </div>
@@ -153,15 +186,17 @@ export function MeetingSourcesGallery({
             </div>
 
             <div className="flex flex-col gap-2.5">
-              {visibleKeyMoments.map(({ shot, group }) => {
+              {timeline.map(item => {
+                if ('note' in item) return renderNote(item.note);
+                const { shot, group } = item.moment;
                 const context = keyMomentContexts.get(shot.screenshot_id);
                 const visualContext = getVisualContext(shot);
                 return (
                   <button
-                    key={group?.group_id || shot.screenshot_id}
+                    key={`image-${group?.group_id || shot.screenshot_id}`}
                     type="button"
                     onClick={() => onOpenScreenshot(shot)}
-                    className="group grid min-h-[124px] w-full max-w-3xl grid-cols-[128px_minmax(0,1fr)] overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition hover:border-border-focus hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus sm:grid-cols-[190px_minmax(0,1fr)]"
+                    className="group grid min-h-[124px] w-full grid-cols-[128px_minmax(0,1fr)] overflow-hidden rounded-xl border border-border-subtle bg-bg-surface text-left transition hover:border-border-focus hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus sm:grid-cols-[190px_minmax(0,1fr)]"
                     aria-label={
                       lang === 'it'
                         ? `Apri momento chiave a ${screenshotTimestampLabel(shot.timestamp)}`
@@ -256,7 +291,6 @@ export function MeetingSourcesGallery({
                 : 'No screenshots were captured during the meeting. Manual captures will appear here without starting AI.'}
             </div>
           )}
-        </div>
       </div>
     </section>
   );

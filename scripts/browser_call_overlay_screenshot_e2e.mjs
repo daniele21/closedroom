@@ -756,6 +756,18 @@ try {
   await waitText(browser, ['Screenshot · 00:12'], 10000);
   await waitText(browser, ['Your note · 00:14'], 10000);
   await checkpoint(browser, '04-meeting-notes-cited');
+  for (const kind of ['notes', 'screenshots', 'all']) {
+    await browser.clickCss(`[data-source-filter="${kind}"]`);
+    await waitSelector(browser, `[data-source-filter="${kind}"][aria-pressed="true"]`, 5000, true);
+    const visible = await browser.execute(`
+      const gallery = document.querySelector('[data-meeting-notes-sources]');
+      return { notes: !!gallery.querySelector('[data-meeting-user-note-id]'),
+        screenshots: !!gallery.querySelector('[data-key-moment-id]') };
+    `);
+    if (visible.notes !== (kind !== 'screenshots') || visible.screenshots !== (kind !== 'notes')) {
+      throw new Error('Unexpected source visibility for ' + kind);
+    }
+  }
 
   // Visual enrichment is disclosure-driven. The saved Meeting may already open
   // on Analysis when notes exist, which is itself a valid disclosure; otherwise

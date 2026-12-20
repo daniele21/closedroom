@@ -959,32 +959,38 @@ export default function RecordingOverlayPage() {
       )}
 
       <div className="mt-2 flex items-center gap-1.5">
-        {captureMode !== 'pc_only' && (
-          <div
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2"
-            title={`Microphone · ${micHealth.label} · ${displaySignalLevel(signalLevelMic)}`}
-          >
-            <Mic className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
-            <span className={`h-1.5 w-1.5 rounded-full ${micHealth.dot}`} aria-hidden="true" />
-          </div>
-        )}
+        <div
+          role="group"
+          aria-label={t('recording.sourceHealthLabel')}
+          className="flex h-9 shrink-0 items-center gap-2 rounded-lg bg-white/[0.05] px-2"
+        >
+          {captureMode !== 'pc_only' && (
+            <div
+              className="flex items-center gap-1"
+              title={`${t('recording.sourceMic')} · ${micHealth.label} · ${displaySignalLevel(signalLevelMic)}`}
+            >
+              <Mic className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+              <span className={`h-1.5 w-1.5 rounded-full ${micHealth.dot}`} aria-hidden="true" />
+            </div>
+          )}
 
-        {captureMode !== 'mic_only' && (
-          <div
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2"
-            title={`Computer audio · ${systemHealth.label} · ${displaySignalLevel(signalLevelSystem)}`}
-          >
-            <Volume2 className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
-            <span className={`h-1.5 w-1.5 rounded-full ${systemHealth.dot}`} aria-hidden="true" />
-          </div>
-        )}
+          {captureMode !== 'mic_only' && (
+            <div
+              className="flex items-center gap-1"
+              title={`${t('recording.sourceSystem')} · ${systemHealth.label} · ${displaySignalLevel(signalLevelSystem)}`}
+            >
+              <Volume2 className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+              <span className={`h-1.5 w-1.5 rounded-full ${systemHealth.dot}`} aria-hidden="true" />
+            </div>
+          )}
+        </div>
 
         <div ref={displayPickerRef} className="relative min-w-0 flex-1">
           <button
             type="button"
             onClick={() => void toggleDisplayPicker()}
             disabled={!isRecording || captureBackend !== 'native'}
-            className={`flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 text-left transition ${
+            className={`flex h-9 w-full min-w-0 items-center gap-1 rounded-lg border px-1.5 text-left transition ${
               isDisplayPickerOpen
                 ? 'border-cyan-300/35 bg-cyan-300/10 text-white'
                 : 'border-white/10 bg-white/[0.05] text-white/80 hover:bg-white/[0.08]'
@@ -992,7 +998,7 @@ export default function RecordingOverlayPage() {
             aria-expanded={isDisplayPickerOpen}
             aria-haspopup="listbox"
             data-display-selector="true"
-            title="Screen used for the next screenshot"
+            title={lang === 'it' ? 'Schermo per la prossima schermata' : 'Screen used for the next screenshot'}
           >
             <Monitor className="h-3.5 w-3.5 shrink-0 text-cyan-200/85" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate text-[10px] font-medium">
@@ -1009,7 +1015,7 @@ export default function RecordingOverlayPage() {
             <div
               className="absolute left-0 top-11 z-50 w-[268px] overflow-hidden rounded-xl border border-white/12 bg-[#111827]/98 p-1.5 shadow-2xl backdrop-blur-xl"
               role="listbox"
-              aria-label="Screen for screenshots"
+              aria-label={lang === 'it' ? 'Schermo da acquisire' : 'Screen for screenshots'}
               data-display-picker="true"
             >
               <div className="px-2 pb-1.5 pt-1">
@@ -1097,10 +1103,10 @@ export default function RecordingOverlayPage() {
       </div>
 
       {isExpanded && (
-        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-[9px] text-white/45">
+        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-[10px] text-white/70">
           <div className="col-span-2 min-w-0">
             <div className="text-[8px] uppercase tracking-[0.14em] text-white/30">Meeting</div>
-            <div className="mt-0.5 truncate text-[10px] font-medium text-white/80">
+            <div className="mt-0.5 truncate text-[10px] font-medium text-white/85">
               {title || t('recording.noActiveRecording')}
             </div>
           </div>
@@ -1119,13 +1125,13 @@ export default function RecordingOverlayPage() {
             </div>
           )}
           <div>
-            Screenshots <span className="font-semibold text-white/75">{screenshotCount}</span>
+            {lang === 'it' ? 'Schermate' : 'Screenshots'} <span className="font-semibold text-white/75">{screenshotCount}</span>
           </div>
           <div>
-            Notes <span className="font-semibold text-white/75">{noteCount}</span>
+            {lang === 'it' ? 'Note' : 'Notes'} <span className="font-semibold text-white/75">{noteCount}</span>
           </div>
           <div>
-            Last <span className="font-mono text-white/65">
+            {lang === 'it' ? 'Ultima schermata' : 'Last screenshot'} <span className="font-mono text-white/65">
               {lastScreenshotAt === null
                 ? '—'
                 : `${Math.floor(lastScreenshotAt / 60)}:${String(Math.floor(lastScreenshotAt % 60)).padStart(2, '0')}`}

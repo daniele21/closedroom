@@ -128,29 +128,44 @@ export default function TranscriptTextView({
     [segments],
   );
 
-  // Search matches across ALL segments (not just visible page)
-  const matches = useMemo(() => {
-    if (!searchTerm.trim()) return [];
-    const query = searchTerm.toLowerCase();
-    const list: Array<{ segmentIndex: number; segmentId: number }> = [];
-    segments.forEach((seg, idx) => {
-      let pos = seg.text.toLowerCase().indexOf(query);
-      while (pos !== -1) {
-        list.push({ segmentIndex: idx, segmentId: seg.id });
-        pos = seg.text.toLowerCase().indexOf(query, pos + 1);
-      }
-    });
-    return list;
+  // One offset per matching segment avoids rescanning every match for every highlight.
+  const currentMark = useRef<HTMLElement>(null);
+  const [searchRequest, setSearchRequest] = useState(0);
+  const { matches, offsets } = useMemo(() => {
+    const matches: number[] = [];
+    const offsets = new Map<number, number>();
+    if (searchTerm.trim()) {
+      const query = searchTerm.toLowerCase();
+      segments.forEach((segment, index) => {
+        const text = segment.text.toLowerCase();
+        let pos = text.indexOf(query);
+        if (pos >= 0) offsets.set(segment.id, matches.length);
+        while (pos >= 0) {
+          matches.push(index);
+          pos = text.indexOf(query, pos + query.length);
+        }
+      });
+    }
+    return { matches, offsets };
   }, [searchTerm, segments]);
 
   const jumpToMatch = (matchIdx: number) => {
-    if (matches.length === 0) return;
-    const safeIdx = ((matchIdx % matches.length) + matches.length) % matches.length;
-    setCurrentMatchIndex(safeIdx);
-    // Jump to the page containing this match
-    const segIdx = matches[safeIdx].segmentIndex;
-    setCurrentPage(Math.floor(segIdx / SEGMENTS_PER_PAGE));
+    if (!matches.length) return;
+    const index = ((matchIdx % matches.length) + matches.length) % matches.length;
+    setCurrentMatchIndex(index);
+    setCurrentPage(Math.floor(matches[index] / SEGMENTS_PER_PAGE));
+    setSearchRequest(value => value + 1);
   };
+
+  useEffect(() => {
+    if (searchRequest) currentMark.current?.scrollIntoView({ block: 'center' });
+  }, [searchRequest]);
+
+  useEffect(() => {
+    if (!searchTerm.trim()) return;
+    setCurrentMatchIndex(0);
+    if (matches.length) setCurrentPage(Math.floor(matches[0] / SEGMENTS_PER_PAGE));
+  }, [searchTerm, matches]);
 
   // Paginated segments
   const pageSegments = useMemo(() => {
@@ -438,14 +453,13 @@ export default function TranscriptTextView({
       <>
         {parts.map((part, i) => {
           if (part.toLowerCase() === searchTerm.toLowerCase()) {
-            const segMatches = matches.filter((m) => m.segmentId === segmentId);
-            const globalIdx = segMatches.length > matchCounter
-              ? matches.indexOf(segMatches[matchCounter])
-              : -1;
+            const globalIdx = (offsets.get(segmentId) ?? -1) + matchCounter;
             const isCurrent = globalIdx === currentMatchIndex;
             matchCounter++;
             return (
               <mark
+                ref={isCurrent ? currentMark : undefined}
+                aria-current={isCurrent ? 'true' : undefined}
                 key={i}
                 className={`px-0.5 rounded transition-colors ${
                   isCurrent
@@ -522,7 +536,7 @@ export default function TranscriptTextView({
   return (
     <div className="flex flex-col gap-4">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-bg-surface border border-border-subtle rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-bg-surface border border-border-subtle rounded-xl">
         <div className="relative w-full sm:w-80">
           <span className="absolute inset-y-0 left-3 flex items-center text-text-muted pointer-events-none">
             <Search className="w-4 h-4" />
@@ -534,12 +548,24 @@ export default function TranscriptTextView({
               setSearchTerm(e.target.value);
               setCurrentMatchIndex(0);
             }}
-            placeholder="Cerca nel testo..."
+            data-transcript-search="true"
+            aria-label={lang === 'it' ? 'Cerca nel testo' : 'Find in transcript'}
+            placeholder={lang === 'it' ? 'Cerca nel testo…' : 'Find in transcript…'}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                jumpToMatch(currentMatchIndex + (event.shiftKey ? -1 : 1));
+              } else if (event.key === 'Escape' && searchTerm) {
+                event.stopPropagation();
+                setSearchTerm('');
+              }
+            }}
             className="w-full pl-9 pr-4 py-1.5 rounded-lg border border-border-subtle bg-bg-elevated text-sm text-text-primary outline-none transition-colors focus:border-border-focus"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted shrink-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
           <div role="group" data-transcript-mode-control="true" aria-label={lang === 'it' ? 'Vista trascrizione' : 'Transcript view'} className="flex rounded-lg border border-border-subtle p-0.5">
             <button type="button" aria-pressed={displayMode === 'conversation'}
               onClick={() => setDisplayMode('conversation')}
@@ -571,15 +597,15 @@ export default function TranscriptTextView({
 
           {searchTerm.trim() && (
             <div className="flex items-center gap-1 text-text-secondary">
-              <span>
+              <span aria-live="polite">
                 {matches.length > 0
                   ? `${currentMatchIndex + 1}/${matches.length}`
-                  : 'Nessun risultato'}
+                  : (lang === 'it' ? 'Nessun risultato' : 'No matches')}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato precedente' : 'Previous match'} onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronUp className="w-4 h-4" />
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato successivo' : 'Next match'} onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronDown className="w-4 h-4" />
               </Button>
             </div>

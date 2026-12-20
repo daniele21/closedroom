@@ -234,6 +234,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [showAudioPlayer, setShowAudioPlayer] = useState(false);
   const [activeTab, setActiveTab] = useState<MeetingTab>('transcript');
   const tabOwnerRef = useRef<{ recordingId: string | null; demoMode: boolean } | null>(null);
+  const [playbackRate, setPlaybackRate] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null);
   const [turnCorrectionUndo, setTurnCorrectionUndo] = useState<{
@@ -1207,6 +1208,20 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 <PlayCircle className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
                 {t('meeting.audioTitle')}
               </span>
+              <select
+                aria-label={lang === 'it' ? 'Velocità di riproduzione' : 'Playback speed'}
+                className="ml-auto rounded-lg border border-border-subtle bg-bg-elevated px-2 py-1 text-xs text-text-primary"
+                value={playbackRate}
+                onChange={(event) => {
+                  const speed = Number(event.target.value);
+                  if (audioRef.current) audioRef.current.playbackRate = speed;
+                  setPlaybackRate(speed);
+                }}
+              >
+                {[0.75, 1, 1.25, 1.5, 1.75, 2].map(speed => (
+                  <option key={speed} value={speed}>{speed.toLocaleString(lang)}×</option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => setShowAudioPlayer(false)}
@@ -1221,6 +1236,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               src={`/v1/recordings/${meeting.id}/audio`}
               className="h-9 w-full"
               autoPlay
+              onLoadedMetadata={(event) => { event.currentTarget.playbackRate = playbackRate; }}
+              onRateChange={(event) => setPlaybackRate(event.currentTarget.playbackRate)}
               onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
             />
           </div>

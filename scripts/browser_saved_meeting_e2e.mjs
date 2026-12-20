@@ -1950,7 +1950,7 @@ try {
   }
   if (!lastPage) throw new Error('last page does not restrict the DOM to its five ASR turns');
   const searched = await browser.execute(`
-    const input = document.querySelector('#meeting-panel-transcript input[placeholder="Cerca nel testo..."]');
+    const input = document.querySelector('#meeting-panel-transcript input[data-transcript-search="true"]');
     if (!input) return false;
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     set.call(input, 'needle-4990');

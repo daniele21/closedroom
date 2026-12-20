@@ -248,7 +248,7 @@ export function SpeakerTimeline({
               : (it ? 'Durata del meeting non verificata' : 'Meeting duration unavailable')}
           </p>
         </div>
-        <div className="flex items-center gap-1" aria-label={it ? 'Zoom della timeline' : 'Timeline zoom'}>
+        <div role="group" className="flex flex-wrap items-center gap-1" aria-label={it ? 'Zoom della timeline' : 'Timeline zoom'}>
           {ZOOMS.map((value) => (
             <button key={value} type="button" aria-pressed={zoom === value}
               disabled={!duration}
@@ -278,7 +278,7 @@ export function SpeakerTimeline({
         </div>
       )}
 
-      {duration && <div className="mb-2 grid grid-cols-[104px_minmax(0,1fr)] items-center gap-2">
+      {duration && <div className="mb-2 grid grid-cols-[108px_minmax(0,1fr)] sm:grid-cols-[176px_minmax(0,1fr)] items-center gap-2">
         <span />
         <div className="flex justify-between font-mono text-[11px] text-text-muted">
           {timeTicks.map((tick, index) => <span key={index}>{tick}</span>)}
@@ -300,7 +300,7 @@ export function SpeakerTimeline({
       {duration && (
         <div className="space-y-1.5">
           <div data-speaker-overview="true"
-            className="grid min-h-9 grid-cols-[104px_minmax(0,1fr)] items-center gap-2">
+            className="grid min-h-9 grid-cols-[108px_minmax(0,1fr)] sm:grid-cols-[176px_minmax(0,1fr)] items-center gap-2">
             <span className="text-xs font-medium text-text-secondary">{it ? 'Tutti' : 'Everyone'}</span>
             <div className="relative h-7 min-w-0 overflow-hidden rounded-md bg-bg-elevated"
               aria-label={it ? 'Panoramica temporale di tutte le voci' : 'All-speaker timeline overview'}>
@@ -315,7 +315,7 @@ export function SpeakerTimeline({
           </div>
           {lanes.map(({ row, color, summary, intervals, intervalCount }) => (
             <Fragment key={row.group}>
-              <div className="grid min-h-10 grid-cols-[104px_minmax(0,1fr)] items-center gap-2"
+              <div className="grid min-h-10 grid-cols-[108px_minmax(0,1fr)] sm:grid-cols-[176px_minmax(0,1fr)] items-center gap-2"
                 data-speaker-lane={row.group}>
                 <div className="flex min-w-0 items-center gap-1">
                   <button type="button"
@@ -328,11 +328,18 @@ export function SpeakerTimeline({
                   <button type="button" onClick={() => onSelect(row.cluster)}
                     aria-current={selectedGroup === row.group ? 'true' : undefined}
                     title={row.name}
-                    className={`min-w-0 flex-1 truncate rounded-md px-1 py-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-border-focus ${selectedGroup === row.group
+                    className={`min-w-0 flex-1 rounded-md px-1 py-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-border-focus ${selectedGroup === row.group
                       ? 'bg-accent/15 font-semibold text-text-primary'
                       : 'text-text-secondary hover:bg-bg-elevated hover:text-text-primary'}`}>
-                    <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: color }} />
-                    {row.name}
+                    <span className="block truncate">
+                      <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: color }} />
+                      {row.name}
+                    </span>
+                    <span className="block text-[11px] font-normal text-text-secondary">
+                      {row.status === 'accepted' ? (it ? 'Confermata' : 'Confirmed')
+                        : row.status === 'excluded' ? (it ? 'Esclusa' : 'Excluded')
+                          : (it ? 'Da identificare' : 'To identify')}
+                    </span>
                   </button>
                 </div>
                 <div className="relative h-7 min-w-0 overflow-hidden rounded-md bg-bg-elevated"
@@ -349,7 +356,7 @@ export function SpeakerTimeline({
               </div>
               {selectedGroup === row.group && timeline && !loading && !error && (
                 <p data-speaker-evidence={row.group} role="status" aria-live="polite"
-                  className="ml-0 px-1 py-1 text-xs text-text-secondary sm:ml-[112px]">
+                  className="ml-0 px-1 py-1 text-xs text-text-secondary sm:ml-[184px]">
                   {intervalCount > 0
                     ? `${intervalCount} ${intervalCount === 1
                       ? (it ? 'intervallo nella timeline' : 'interval on timeline')
@@ -364,7 +371,7 @@ export function SpeakerTimeline({
                 </p>
               )}
               {selectedGroup === row.group && children && (
-                <div data-speaker-inline-editor={row.group} className="ml-0 rounded-lg border border-border-subtle bg-bg-elevated p-3 sm:ml-[112px] sm:p-4">
+                <div data-speaker-inline-editor={row.group} className="min-w-0 rounded-lg border border-accent/30 bg-bg-elevated p-3 sm:p-4 lg:ml-[184px]">
                   {children}
                 </div>
               )}
