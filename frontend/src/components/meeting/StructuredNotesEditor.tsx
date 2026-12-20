@@ -409,6 +409,10 @@ export function StructuredNotesEditor({
                 <Button
                   size="sm"
                   variant="ghost"
+                  data-edit-kind={kind}
+                  aria-label={kind === 'action'
+                    ? (lang === 'it' ? 'Modifica azione' : 'Edit action')
+                    : (lang === 'it' ? 'Modifica decisione' : 'Edit decision')}
                   onClick={() => startEdit(kind, item)}
                   disabled={busyKey !== null}
                   className="shrink-0"

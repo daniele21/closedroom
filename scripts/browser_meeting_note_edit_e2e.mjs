@@ -599,7 +599,16 @@ try {
   await waitText(browser, ['Audio']);
   await checkpoint(browser, '02-evidence-opens-audio');
 
-  await browser.clickButton(['Edit', 'Modifica']);
+  const editedAction = await browser.execute(`
+    const action = document.querySelector('button[data-edit-kind="action"]');
+    const decision = document.querySelector('button[data-edit-kind="decision"]');
+    if (!action || action.disabled || !decision ||
+        !['Edit action', 'Modifica azione'].includes(action.getAttribute('aria-label')) ||
+        !['Edit decision', 'Modifica decisione'].includes(decision.getAttribute('aria-label'))) return false;
+    action.click();
+    return true;
+  `);
+  if (!editedAction) throw new Error('Action and decision editors must be distinguishable');
   await browser.setValue('textarea', initialEditText);
   await checkpoint(browser, '03-editing-action');
   await browser.clickButton(['Save', 'Salva']);
