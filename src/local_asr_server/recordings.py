@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import math
@@ -97,6 +98,40 @@ NOTE_MANIFEST_FILE = "notes.json"
 MAX_NOTE_TEXT_CHARS = 4_000
 
 
+# Admission headroom and the live warning share the same threshold.
+RECORDING_HEADROOM_BYTES = 128 * 1024 * 1024
+CHUNK_METADATA_RESERVE_BYTES = 1024 * 1024
+
+
+def _require_recording_space(directory: Path, required: int) -> None:
+    if shutil.disk_usage(directory).free < required:
+        raise OSError(errno.ENOSPC, "Insufficient disk space for recording")
+
+
+class RecordingSpaceAdvisory:
+    """One advisory per low-space episode on an active native event stream."""
+
+    def __init__(self) -> None:
+        self.next_check = 0.0
+        self.warned = False
+
+    def poll(self, directory: Path, now: float) -> bool:
+        if now < self.next_check:
+            return False
+        self.next_check = now + 5.0
+        try:
+            free = shutil.disk_usage(directory).free
+        except OSError:
+            # A failed capacity probe must not end the live capture stream.
+            return False
+        if free >= RECORDING_HEADROOM_BYTES * 1.25:
+            self.warned = False
+        if self.warned or free >= RECORDING_HEADROOM_BYTES:
+            return False
+        self.warned = True
+        return True
+
+
 class RecordingError(Exception):
     pass
 
@@ -186,7 +221,9 @@ class RecordingStore:
                 retention_days = candidate
         recording_id = str(uuid.uuid4())
         date_dir = datetime.now(timezone.utc).date().isoformat()
-        session_dir = self.root / date_dir / recording_id
+        root = self.root
+        _require_recording_space(root, RECORDING_HEADROOM_BYTES)
+        session_dir = root / date_dir / recording_id
         session_dir.mkdir(parents=True)
         extension = _extension_for_mime(mime_type)
         if capture_mode not in VALID_CAPTURE_MODES:
@@ -354,6 +391,7 @@ class RecordingStore:
                 )
 
             part_path = self._track_part_path(session_dir, track)
+            _require_recording_space(session_dir, len(content) + CHUNK_METADATA_RESERVE_BYTES)
             with part_path.open("ab") as output:
                 output.write(content)
                 output.flush()

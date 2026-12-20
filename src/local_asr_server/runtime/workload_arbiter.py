@@ -332,42 +332,32 @@ class HeavyWorkloadArbiter:
                         self._state_changed.wait(timeout=0.1)
 
                     cancelled = item.task_id in self._cancelled
-                    if cancelled:
-                        rejection_reason = None
-                        break
 
                 rejection_reason = None
-                if self._admission_guard is not None:
+                if not cancelled and self._admission_guard is not None:
                     try:
                         self._admission_guard(item.workload_type)
                     except Exception as exc:
                         rejection_reason = str(exc) or exc.__class__.__name__
 
-                # A capture reservation may have arrived while the external
-                # admission guard was running. Re-check under the scheduler lock
-                # before converting pending work into active work.
+                # A reservation may arrive during the external guard. Recheck
+                # and transfer pending -> active atomically so capture cannot
+                # be granted between the decision and publishing active work.
                 with self._state_changed:
-                    if item.task_id in self._cancelled:
-                        cancelled = True
-                        rejection_reason = None
-                        break
-                    if self._capture_reservation_id is not None:
+                    cancelled = item.task_id in self._cancelled
+                    if not cancelled and self._capture_reservation_id is not None:
                         continue
+                    self._pending.pop(item.task_id, None)
+                    if cancelled:
+                        self._cancelled.discard(item.task_id)
+                        self._cancelled_pending += 1
+                    elif rejection_reason is not None:
+                        self._rejected += 1
+                    else:
+                        self._active[item.task_id] = item.workload_type
+                    self._refresh_capture_reservation_locked()
+                    self._state_changed.notify_all()
                     break
-
-            with self._state_changed:
-                self._pending.pop(item.task_id, None)
-                if item.task_id in self._cancelled:
-                    self._cancelled.discard(item.task_id)
-                    self._cancelled_pending += 1
-                    cancelled = True
-                    rejection_reason = None
-                elif rejection_reason is not None:
-                    self._rejected += 1
-                else:
-                    self._active[item.task_id] = item.workload_type
-                self._refresh_capture_reservation_locked()
-                self._state_changed.notify_all()
 
             try:
                 if cancelled:

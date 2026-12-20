@@ -19,3 +19,21 @@ Run from the checkout. Compare baseline and candidate on the same host, model, i
 - `python3 scripts/benchmark_reliability.py quality reference.txt result.txt` computes literal WER on aligned UTF-8 excerpts up to 3000 words each. Keep punctuation and casing conventions consistent. For a corpus divide total edits by total reference words.
 
 These checks do not replace packaged capture, device-switch, energy or release evidence.
+
+## Crash, storage and contention checks
+
+Run `PYTHONPATH=src:test python3 -m unittest test_recording_audio_recovery test_recording_disk_pressure test_recording_ai_stress test_benchmark_reliability` with repository dependencies. Tests terminate isolated child processes during capture and recovery, simulate a full volume, and submit 12 concurrent tasks in each of 40 capture cycles. They use synthetic audio and scheduler callbacks. No microphone, model or large disk allocation is needed.
+
+Current admission headroom is a fixed 128 MiB, not a duration guarantee. Native warnings sample at most every five seconds per connected event stream and rearm at 160 MiB. Verify on a constrained test volume on macOS, including continued capture, finalization and recovery with the UI minimized.
+
+## Automated comparison across revisions
+
+Use an opaque scenario ID for a fixed combination of machine, model, input, workload and duration. Supply the actual full SHA of each measured build. The tool cannot infer whether the fixture or machine changed. Do not use personal names or meeting titles. Example for two previously generated transcripts on one reference:
+
+```sh
+python3 scripts/benchmark_reliability.py --scenario it_fixture_01 --revision "$BASE_SHA" quality reference.txt before.txt > before.json
+python3 scripts/benchmark_reliability.py --scenario it_fixture_01 --revision "$HEAD_SHA" quality reference.txt after.txt > after.json
+python3 scripts/benchmark_reliability.py compare before.json after.json
+```
+
+Use the same global options before resources or pcm. Compare exits 0 within tolerance, 1 for regression and 2 for invalid or incompatible reports. Untagged reports require remeasurement. PCM requires an exact baseline and flags any changed block or frame count. Quality requires equal reference word counts. Resources require durations within 5%. Exploratory defaults permit +0.5 CPU percentage points, +10% sampled peak RSS and zero WER increase. Override with `--cpu-pp`, `--rss-pct`, `--wer-pp`. Repeat noisy measurements before drawing conclusions. This command is local and is not a mandatory release gate.

@@ -1,6 +1,8 @@
 """Offline diagnostic metrics. Never emit meeting content, filenames or PIDs."""
 import argparse
 import json
+import math
+import re
 import statistics
 import subprocess
 import sys
@@ -69,8 +71,79 @@ def quality(reference, candidate):
     return dict(reference_words=len(left), word_edits=row[-1], wer=row[-1]/len(left))
 
 
+def compare(baseline, candidate, cpu_pp, rss_pct, wer_pp):
+    """Compare like-for-like measurements. Never reflect untrusted report fields."""
+    if not all(math.isfinite(x) and x >= 0 for x in (cpu_pp, rss_pct, wer_pp)):
+        raise ValueError
+    mode = baseline["mode"]
+    if mode != candidate["mode"] or mode not in ("quality", "pcm", "resources"):
+        raise ValueError
+    if not baseline.get("scenario") or baseline["scenario"] != candidate["scenario"]:
+        raise ValueError
+    if baseline["revision"] == candidate["revision"]:
+        raise ValueError
+    for report in (baseline, candidate):
+        if report["schema"] != 1 or not re.fullmatch("[0-9a-f]{40}", report["revision"]):
+            raise ValueError
+    old, new = baseline["metrics"], candidate["metrics"]
+
+    def number(row, field, minimum=0, integer=False):
+        value = row[field]
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or value < minimum or (integer and type(value) is not int)):
+            raise ValueError
+        return value
+
+    def same_count(field):
+        count = number(old, field, 1, True)
+        if count != number(new, field, 1, True):
+            raise ValueError
+        return count
+
+    checks = {}
+
+    def check(name, before, after, allowance):
+        limit = before + allowance
+        if not math.isfinite(limit):
+            raise ValueError
+        checks[name] = dict(before=before, after=after, limit=limit, regression=after > limit)
+
+    if mode == "quality":
+        words = same_count("reference_words")
+        for row in (old, new):
+            if number(row, "wer") != number(row, "word_edits", integer=True) / words:
+                raise ValueError
+        check("wer", old["wer"], new["wer"], wer_pp / 100)
+    elif mode == "pcm":
+        frames = same_count("reference_frames")
+        for row in (old, new):
+            delta = number(row, "candidate_frames", 1, True) - frames
+            if row["frame_delta"] != delta or row["identical_pcm"] is not (
+                    number(row, "mismatched_blocks", integer=True) == 0 and delta == 0):
+                raise ValueError
+        if not old["identical_pcm"]:
+            raise ValueError
+        check("mismatched_blocks", 0, new["mismatched_blocks"], 0)
+        check("absolute_frame_delta", 0, abs(new["frame_delta"]), 0)
+    else:
+        for row in (old, new):
+            number(row, "samples", 2, True)
+            number(row, "elapsed_seconds", 1)
+        if not math.isclose(old["elapsed_seconds"], new["elapsed_seconds"], rel_tol=0.05):
+            raise ValueError
+        cpu = "ps_cpu_percent_mean"
+        rss = "sampled_peak_rss_sum_bytes"
+        check(cpu, number(old, cpu), number(new, cpu), cpu_pp)
+        peak = number(old, rss, 1, True)
+        check(rss, peak, number(new, rss, 1, True), peak * rss_pct / 100)
+    return dict(mode=mode, baseline=baseline["revision"], candidate=candidate["revision"],
+                checks=checks, regression=any(c["regression"] for c in checks.values()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", help="Full commit SHA of measured build")
+    parser.add_argument("--scenario", help="Non-sensitive fixture and environment ID")
     modes = parser.add_subparsers(dest="mode", required=True)
     monitor = modes.add_parser("resources")
     monitor.add_argument("pid", type=int)
@@ -79,8 +152,26 @@ def main():
         mode = modes.add_parser(name)
         mode.add_argument("reference", type=Path)
         mode.add_argument("candidate", type=Path)
+    diff = modes.add_parser("compare")
+    diff.add_argument("baseline", type=Path)
+    diff.add_argument("candidate", type=Path)
+    diff.add_argument("--cpu-pp", type=float, default=0.5)
+    diff.add_argument("--rss-pct", type=float, default=10)
+    diff.add_argument("--wer-pp", type=float, default=0)
     args = parser.parse_args()
+    identity = {}
+    if args.revision is not None or args.scenario is not None:
+        if (args.mode == "compare" or not re.fullmatch("[0-9a-f]{40}", args.revision or "")
+                or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", args.scenario or "")):
+            parser.error("Provide a full revision and a non-sensitive scenario ID when measuring")
+        identity = dict(revision=args.revision, scenario=args.scenario)
     try:
+        if args.mode == "compare":
+            result = compare(json.loads(args.baseline.read_text(encoding="utf-8")),
+                             json.loads(args.candidate.read_text(encoding="utf-8")),
+                             args.cpu_pp, args.rss_pct, args.wer_pp)
+            print(json.dumps(result, allow_nan=False))
+            return int(result["regression"])
         if args.mode == "resources":
             metrics = resources(args.pid, args.seconds)
         elif args.mode == "pcm":
@@ -88,10 +179,10 @@ def main():
         else:
             metrics = quality(args.reference.read_text(encoding="utf-8"),
                               args.candidate.read_text(encoding="utf-8"))
-    except (OSError, EOFError, ValueError, wave.Error, subprocess.SubprocessError):
-        print("Measurement unavailable. Check inputs and process lifetime.", file=sys.stderr)
+    except (KeyError, TypeError, AttributeError, OverflowError, OSError, EOFError, ValueError, wave.Error, subprocess.SubprocessError):
+        print("Measurement unavailable. Check inputs, comparability and process lifetime.", file=sys.stderr)
         return 2
-    print(json.dumps(dict(schema=1, mode=args.mode, metrics=metrics), allow_nan=False))
+    print(json.dumps(dict(schema=1, mode=args.mode, metrics=metrics, **identity), allow_nan=False))
     return 1 if metrics.get("identical_pcm") is False else 0
 
 

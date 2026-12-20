@@ -654,6 +654,8 @@ export function useRecorder(onSaved?: (recording: Recording) => void) {
               setStatusState('recording');
               setStatusText(t('recording.statusRecording'));
               setProgressText(t('recording.progressSaving') || 'Salvataggio in corso...');
+            } else if (data.type === 'storage_low') {
+              showToast(t('recording.storageLow'), 'warning');
             } else if (data.type === 'volume') {
               if (data.source !== 'mic' && data.source !== 'system') return;
               const source: 'mic' | 'system' = data.source;

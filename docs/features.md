@@ -253,3 +253,7 @@ For local worker tracks with duration and multiple VAD windows, retry can reuse 
 Developer comparison on macOS with preinstalled ONNX weights, a built helper and FluidAudio assets:
 `python scripts/benchmark_vad_backends.py --audio sample.wav --coreml-helper /path/to/closedroom-speaker-diarizer --coreml-models /path/to/base`.
 Use canonical PCM16 mono 16 kHz clips up to ten minutes. The base contains Models/. Core ML timing includes process startup. Jaccard compares segmentation defaults, not accuracy. No production model switch.
+
+New recording sessions require 128 MiB free on the recording volume. While the native event stream is connected, a low-space warning appears once below this threshold and rearms at 160 MiB. Checks are advisory during capture. No files are automatically deleted. Uploaded chunks require room for the chunk plus 1 MiB for metadata. Replaying a committed chunk remains idempotent.
+
+Capture reservation and heavy-work activation share an atomic admission decision. An already active job keeps the reservation waiting. A granted reservation blocks new heavy work. Recovery accepts only verified checkpoint audio and treats truncated headers as invalid recovery input.
