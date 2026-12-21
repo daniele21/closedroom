@@ -674,6 +674,27 @@ try {
   await waitUntil(browser, 'Project navigation after activity', `return document.querySelector('.workspace-content')?.getAttribute('data-workspace-page') === 'projects';`, 10000);
 
 
+  // Keyboard entry and exit must preserve the current page and trigger focus.
+  for (const [key, index] of [['ArrowDown', 0], ['ArrowUp', -1]]) {
+    await browser.execute(`
+      const trigger = document.querySelector('.workspace-settings-trigger');
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }));
+    `);
+    await waitUntil(browser, 'focus menu edge', `
+      const items = Array.from(document.querySelectorAll('#app-settings-menu button[role^="menuitem"]:enabled'));
+      return items.at(${index}) === document.activeElement
+        && document.querySelectorAll('#app-settings-menu [role="menuitemradio"][aria-checked="true"]').length === 1
+        && Boolean(document.querySelector('#app-settings-menu [role="menuitemcheckbox"][aria-checked]'));
+    `, 5000);
+    await browser.execute("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await waitUntil(browser, 'restore menu trigger', `
+      return !document.querySelector('#app-settings-menu')
+        && document.activeElement.matches('.workspace-settings-trigger')
+        && document.querySelector('.workspace-content')?.dataset.workspacePage === 'projects';
+    `, 5000);
+  }
+
   const themeBefore = await browser.execute("return document.documentElement.getAttribute('data-theme');");
   await browser.click('.workspace-settings-trigger');
   await waitUntil(browser, 'workspace utility menu', "return Boolean(document.querySelector('#app-settings-menu'));", 5000);

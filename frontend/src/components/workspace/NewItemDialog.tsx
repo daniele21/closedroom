@@ -16,8 +16,8 @@ export function NewItemDialog({ navigate }: { navigate: (page: string, detail?: 
     <DialogContent size="sm">
       <DialogHeader title={it ? 'Nuovo' : 'New'} description={it ? 'Scegli una sorgente o apri un documento.' : 'Choose a source or open a document.'} />
       <DialogBody>
-        {actions.map(({ icon: Icon, title, page, detail }) => (
-          <button key={title} type="button" className="workspace-nav-item w-full"
+        {actions.map(({ icon: Icon, title, page, detail }, index) => (
+          <button autoFocus={index === 0} key={detail ?? page} type="button" className="workspace-nav-item w-full"
             data-create={detail ?? page} onClick={() => navigate(page, detail)}>
             <Icon size={18} aria-hidden="true" />{title}
           </button>

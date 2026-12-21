@@ -59,6 +59,7 @@ function MainApp() {
   const [restoreSearch, setRestoreSearch] = useState(false);
   const [tourStep, setTourStep] = useState<TourStepId | null>(null);
   const [tourReturnHash, setTourReturnHash] = useState('');
+  const focusLastMenuItem = useRef(false);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [demoMode, setDemoMode] = useState(() => {
@@ -251,32 +252,43 @@ function MainApp() {
   }, [isDemoActive]);
 
   useEffect(() => {
-    const handleClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest('.more-menu-container')) setMoreOpen(false);
-    };
-    document.addEventListener('click', handleClick);
-    return () => document.removeEventListener('click', handleClick);
-  }, []);
-
-  useEffect(() => {
     if (!moreOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      const selectedLanguage = moreMenuRef.current
-        ?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]');
-      const firstItem = moreMenuRef.current
-        ?.querySelector<HTMLButtonElement>('[role="menuitem"], [role="menuitemradio"]');
-      (selectedLanguage || firstItem)?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !moreMenuRef.current?.contains(event.target)
+        && !moreTriggerRef.current?.contains(event.target)) setMoreOpen(false);
+    };
+    document.addEventListener('click', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    focusMenuEdge(focusLastMenuItem.current);
+    return () => {
+      document.removeEventListener('click', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+    };
   }, [moreOpen]);
 
-  const handleMoreMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(
-      moreMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-        '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
-      ) ?? [],
+  function menuItems() {
+    return Array.from(
+      moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? [],
     );
+  }
+
+  function focusMenuEdge(last: boolean) {
+    const items = menuItems();
+    items[last ? items.length - 1 : 0]?.focus();
+  }
+
+  const closeMenu = () => {
+    setMoreOpen(false);
+    moreTriggerRef.current?.focus();
+  };
+
+  const handleMoreMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab') {
+      // Let the browser continue from the trigger in either direction.
+      closeMenu();
+      return;
+    }
+    const items = menuItems();
     if (!items.length) return;
 
     const currentIndex = Math.max(0, items.indexOf(document.activeElement as HTMLButtonElement));
@@ -287,8 +299,7 @@ function MainApp() {
     else if (event.key === 'End') nextIndex = items.length - 1;
     else if (event.key === 'Escape') {
       event.preventDefault();
-      setMoreOpen(false);
-      moreTriggerRef.current?.focus();
+      closeMenu();
       return;
     } else return;
 
@@ -465,11 +476,21 @@ function MainApp() {
             <button
               ref={moreTriggerRef}
               type="button"
-              onClick={() => setMoreOpen((open) => !open)}
+              onClick={() => {
+                focusLastMenuItem.current = false;
+                setMoreOpen((open) => !open);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                focusLastMenuItem.current = event.key === 'ArrowUp';
+                if (moreOpen) focusMenuEdge(focusLastMenuItem.current);
+                else setMoreOpen(true);
+              }}
               className={`workspace-nav-item workspace-settings-trigger ${activePage === 'settings' ? 'is-active' : ''}`}
               aria-expanded={moreOpen}
               aria-haspopup="menu"
-              aria-controls="app-settings-menu"
+              aria-controls={moreOpen ? 'app-settings-menu' : undefined}
             >
               <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
               <span>{t('common.settings')}</span>
@@ -488,8 +509,9 @@ function MainApp() {
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
-                    setMoreOpen(false);
+                    closeMenu();
                     navigateTo('settings');
                   }}
                   className="workspace-menu-item"
@@ -500,8 +522,9 @@ function MainApp() {
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
-                    setMoreOpen(false);
+                    closeMenu();
                     startTour();
                     showToast(t('tour.started'), 'info');
                   }}
@@ -514,8 +537,9 @@ function MainApp() {
                   <button
                     type="button"
                     role="menuitem"
+                    tabIndex={-1}
                     onClick={() => {
-                      setMoreOpen(false);
+                      closeMenu();
                       void exitDemo();
                     }}
                     className="workspace-menu-item text-danger"
@@ -527,8 +551,9 @@ function MainApp() {
                   <button
                     type="button"
                     role="menuitem"
+                    tabIndex={-1}
                     onClick={() => {
-                      setMoreOpen(false);
+                      closeMenu();
                       void activateDemo();
                     }}
                     className="workspace-menu-item"
@@ -551,7 +576,9 @@ function MainApp() {
                     ].map((item) => (
                       <button
                         key={item.id}
-                aria-label={item.label}
+                        aria-label={item.id === 'it' ? 'Italiano' : 'English'}
+                        lang={item.id}
+                        tabIndex={-1}
                         type="button"
                         role="menuitemradio"
                         aria-checked={lang === item.id}
@@ -563,20 +590,22 @@ function MainApp() {
                     ))}
                   </div>
                 </div>
-                <button type="button" role="menuitem" onClick={toggleTheme} className="workspace-menu-item justify-between">
+                <button type="button" role="menuitem" tabIndex={-1}
+                  aria-label={`${t('common.theme')} · ${theme === 'dark' ? (lang === 'it' ? 'Scuro' : 'Dark') : (lang === 'it' ? 'Chiaro' : 'Light')}`}
+                  onClick={toggleTheme} className="workspace-menu-item justify-between">
                   <span className="inline-flex items-center gap-2">
                     <Palette className="h-4 w-4 text-text-muted" aria-hidden="true" />
                     {t('common.theme')}
                   </span>
                   {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
                 </button>
-                <button type="button" role="menuitem" className="workspace-menu-item justify-between"
+                <button type="button" role="menuitemcheckbox" tabIndex={-1} aria-checked={followSystem} className="workspace-menu-item justify-between"
                   onClick={() => {
                     localStorage.setItem('theme', followSystem ? theme : 'system');
                     setFollowSystem(!followSystem);
                   }}>
                   {lang === 'it' ? 'Segui aspetto del Mac' : 'Match Mac appearance'}
-                  <span>{followSystem ? (lang === 'it' ? 'Sì' : 'Yes') : 'No'}</span>
+                  <span aria-hidden="true">{followSystem ? (lang === 'it' ? 'Sì' : 'Yes') : 'No'}</span>
                 </button>
               </div>
             )}
