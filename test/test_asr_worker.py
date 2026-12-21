@@ -90,6 +90,26 @@ class ASRWorkerTests(unittest.TestCase):
         self.assertEqual(received[-1]["processed_audio_seconds"], 12.5)
         self.assertNotIn("progress_callback", json.loads(process.stdin.flushed_value))
 
+    def test_worker_does_not_infer_progress_from_logs_or_retain_abandoned_attempt(self):
+        process = _ExitedProcess({"text": "done"}, progress=[
+            {"phase": "loading_model", "message": "12:45"},
+            {"phase": "transcribing", "processed_audio_seconds": 45, "attempt": 1},
+            {"phase": "retrying_full_track", "processed_audio_seconds": 0, "attempt": 2},
+            {"phase": "transcribing", "processed_audio_seconds": 90, "attempt": 1},
+            {"phase": ["invalid"], "processed_audio_seconds": 99, "attempt": 2},
+            {"phase": "transcribing", "processed_audio_seconds": "nan", "attempt": 2},
+            {"phase": "transcribing", "processed_audio_seconds": 12, "attempt": 2},
+        ])
+        received = []
+        runner = ASRProcessRunner(popen_factory=lambda *a, **k: process,
+                                  sleep_func=lambda _: time.sleep(0.005))
+        runner.transcribe(audio_path="/tmp/audio.wav", audio_duration_seconds=100,
+                          progress_callback=received.append)
+        self.assertTrue(any(e["phase"] == "loading_model" and e["processed_audio_seconds"] == 0 for e in received))
+        self.assertEqual(received[-1]["processed_audio_seconds"], 12)
+        self.assertEqual(received[-1]["attempt"], 2)
+        self.assertNotIn(90, [e["processed_audio_seconds"] for e in received])
+
 
 if __name__ == "__main__":
     unittest.main()

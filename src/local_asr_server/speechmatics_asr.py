@@ -53,12 +53,18 @@ class SpeechmaticsBatchASRProvider:
             diarization=diarization,
         )
         job_config = JobConfig(type=JobType.TRANSCRIPTION, transcription_config=transcription_config)
+        # The batch SDK does not expose a processed-audio cursor. Preserve
+        # the configured provider and report its real lifecycle without guessing.
+        if request.progress_callback:
+            request.progress_callback({"phase": "remote_processing"})
         raw_result = await client.transcribe(
             str(request.audio_path),
             config=job_config,
             timeout=timeout,
             polling_interval=polling_interval,
         )
+        if request.progress_callback:
+            request.progress_callback({"phase": "finalizing_track", "processed_audio_seconds": request.audio_duration_seconds})
         return _normalize_speechmatics_result(
             raw_result,
             language=request.language,

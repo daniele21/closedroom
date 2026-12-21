@@ -21,6 +21,27 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const json = (value, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
   if (url.pathname === '/health') return json({ ok: true, default_model: 'synthetic', status: 'idle' });
+  if (url.pathname === '/v1/audio/transcriptions' && req.method === 'POST') {
+    // Exercise the upload NDJSON consumer with real incremental delivery.
+    req.resume();
+    const detail = { schema_version: 1, kind: 'asr_track_progress', track_id: 'file', track_label: 'sample.wav', track_index: 1, track_count: 1, audio_duration_seconds: 10, elapsed_seconds: 3, attempt: 1, eta_seconds: null };
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    const send = (phase, processed, percent) => res.write(JSON.stringify({
+      type: 'progress', step: 'transcribing',
+      progress_detail: { ...detail, phase, processed_audio_seconds: processed, track_percent: percent },
+    }) + '\n');
+    send('detecting_speech', 0, 0);
+    const timer = setTimeout(() => {
+      send('transcribing', 4, 40);
+      res.write(JSON.stringify({ type: 'progress', step: 'transcribing', message: '[00:00.000 --> 00:01.000] Synthetic preview' }) + '\n');
+    }, 750);
+    const finish = setTimeout(() => {
+      send('finalizing_track', 10, 0);
+      res.end(JSON.stringify({ type: 'completed', data: { text: 'Synthetic imported transcript', segments: [], language: 'en', stats: {} } }) + '\n');
+    }, 4500);
+    res.on('close', () => { clearTimeout(timer); clearTimeout(finish); });
+    return;
+  }
   if (url.pathname === '/v1/activities') return offline ? json({ detail: 'offline' }, 503) : json({ items: jobs, capture_blocked: captureBlocked, active_count: jobs.some((j) => j.status === 'transcribing_mic') ? 1 : 0, queue_depth: jobs.filter((j) => j.status === 'queued').length });
   if (url.pathname === '/v1/analysis-runs/doc-run') return json({
     id: 'doc-run', scope_type: 'inline_text', status: 'completed', result_markdown: 'Standalone result evidence',
@@ -144,6 +165,21 @@ try {
   await assert(`!document.querySelector('[data-meeting-job-progress]')`, 'leave result');
   await evaluate(`location.hash = '#meeting/first'`);
   await assert(`document.querySelector('[data-meeting-job-progress] [role="progressbar"]')?.getAttribute('aria-valuenow') === '40'`, 'Meeting shows legacy active status with measured progress');
+  // The actual job stream must carry phases, including explicit fallback.
+  const meetingBar = `document.querySelector('[data-meeting-job-progress] [role="progressbar"]')`;
+  for (const [phase, label] of [
+    ['detecting_speech', 'Detecting speech'],
+    ['loading_model', 'Loading model'],
+    ['retrying_full_track', 'Retrying full audio track'],
+    ['remote_processing', 'Processing with configured provider'],
+    ['finalizing_track', 'Finalizing audio track'],
+  ]) {
+    jobs[0].progress_detail = { ...detail, phase, track_percent: 0, processed_audio_seconds: 0, eta_seconds: null };
+    await assert(`${meetingBar}?.hasAttribute('aria-valuenow') === false && document.body.innerText.includes(${JSON.stringify(label)})`, `Indeterminate phase ${phase}`);
+    await checkpoint(`phase-${phase}`);
+  }
+  jobs[0].progress_detail = { ...detail, phase: 'transcribing', track_percent: 18, processed_audio_seconds: 54, attempt: 2, eta_seconds: null };
+  await assert(`${meetingBar}?.getAttribute('aria-valuenow') === '18'`, 'Fallback attempt resumes measured progress');
   jobs[0] = { ...jobs[0], status: 'transcribing_system', current_step: 'transcribing_system', progress_detail: { ...detail, track_id: 'system', track_label: 'Computer', track_percent: 65, processed_audio_seconds: 195 } };
   await assert(`document.querySelector('[data-meeting-job-progress] [role="progressbar"]')?.getAttribute('aria-valuenow') === '65'`, 'Meeting follows phase transition via SSE');
   await checkpoint('07-meeting-measured-sse');

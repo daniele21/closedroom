@@ -53,10 +53,9 @@ const FINALIZATION_STEP_IDS: TranscriptionFinalizationStep['id'][] = [
 ];
 
 export function getTranscriptionActiveStep(currentStep: string, progress: number): number {
-  if (currentStep === 'queued' || currentStep === 'validating_audio' || currentStep === 'downloading') return 0;
-  if (currentStep === 'transcribing_mic' || currentStep === 'transcribing_system' || currentStep === 'transcribing') {
-    return progress < 45 ? 1 : 2;
-  }
+  if (['queued', 'validating_audio', 'downloading', 'loading_model'].includes(currentStep)) return 0;
+  if (currentStep === 'transcribing_mic' || currentStep === 'transcribing') return 1;
+  if (currentStep === 'transcribing_system') return 2;
   if (currentStep === 'diarizing' || currentStep === 'merging') return 3;
   if (FINALIZATION_STEP_IDS.includes(currentStep as TranscriptionFinalizationStep['id'])) return 4;
   return Math.min(4, Math.max(0, Math.floor(progress / 22)));
@@ -97,7 +96,31 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
+export function measuredASRPercent(detail: ASRTrackProgress): number | undefined {
+  if (detail.phase !== 'transcribing' || !Number.isFinite(detail.processed_audio_seconds) || !(detail.processed_audio_seconds > 0) ||
+      !Number.isFinite(detail.audio_duration_seconds) || !(Number(detail.audio_duration_seconds) > 0) || !Number.isFinite(detail.track_percent)) return undefined;
+  return Math.max(0, Math.min(100, Math.round(detail.track_percent)));
+}
+
+export function asrPhaseLabel(detail: ASRTrackProgress, translate: Translate): string | undefined {
+  const keys: Record<string, string> = {
+    preparing_audio: 'preparingAudio', detecting_speech: 'detectingSpeech',
+    loading_model: 'loadingModel', downloading: 'downloading',
+    retrying_full_track: 'retryingTrack', remote_processing: 'remoteProcessing',
+    finalizing_track: 'finalizingTrack',
+  };
+  return keys[detail.phase] ? translate(`meetingProgress.${keys[detail.phase]}`) : undefined;
+}
+
 export function formatASRTrackProgressStatus(detail: ASRTrackProgress, translate: Translate): string {
+  if (measuredASRPercent(detail) === undefined) {
+    return translate('meetingProgress.trackPhase', {
+      track: detail.track_label || detail.track_id || detail.track_index,
+      current: detail.track_index, total: detail.track_count,
+      duration: formatDuration(detail.audio_duration_seconds),
+      phase: asrPhaseLabel(detail, translate) || translate('meetingProgress.noMeasurement'),
+    });
+  }
   return translate('transcription.asrTrackProgress', {
     track: detail.track_label || detail.track_id || detail.track_index,
     current: detail.track_index,
@@ -110,6 +133,7 @@ export function formatASRTrackProgressStatus(detail: ASRTrackProgress, translate
 }
 
 export function formatASRTrackProgressLog(detail: ASRTrackProgress, translate: Translate): string {
+  if (measuredASRPercent(detail) === undefined) return formatASRTrackProgressStatus(detail, translate);
   return translate('transcription.asrTrackLog', {
     track: detail.track_label || detail.track_id || detail.track_index,
     processed: formatDuration(detail.processed_audio_seconds),

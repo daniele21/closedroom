@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional, Any, Callable, Dict, Generator
 
 from local_asr_server.paths import get_cache_dir
+from local_asr_server.runtime.asr_progress import ProgressCallback, ProgressReporter, TrackProgress, WhisperFrameStream, WhisperSegmentStream, seconds
 from local_asr_server.transcription_quality import clean_segments, filter_segments_by_vad
 from local_asr_server.asr_models import (
     NEMOTRON_BACKEND,
@@ -144,8 +145,7 @@ class ThreadStdoutCapture:
         self.original_stdout = sys.stdout
 
     def write(self, text: str):
-        self.original_stdout.write(text)
-        self.original_stdout.flush()
+        # Preview text belongs in the requesting local UI, not ordinary logs.
         if text.strip():
             self.q.put(text.strip())
 
@@ -352,6 +352,7 @@ def _transcribe(
     no_speech_threshold: float | None = DEFAULT_NO_SPEECH_THRESHOLD,
     hallucination_silence_threshold: float | None = None,
     audio_duration_seconds: float | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> dict:
     """Run the selected ASR runtime while preserving the shared result shape."""
     if is_nemotron_model(model):
@@ -364,15 +365,23 @@ def _transcribe(
         # input. That grows quadratically with a recording's duration and can
         # exhaust MLX's single-buffer limit. Its native streaming iterator
         # keeps encoder state bounded while returning a cumulative result.
+        if progress_callback:
+            progress_callback({"phase": "loading_model"})
+        loaded = load(resolve_model(model))
+        if progress_callback:
+            progress_callback({"phase": "transcribing"})
         generated = None
-        for generated in load(resolve_model(model)).stream_generate(
+        for generated in loaded.stream_generate(
             audio_path,
             language=nemotron_language,
         ):
             sentences = getattr(generated, "sentences", []) or []
             if sentences:
                 processed = max(float(sentence.end) for sentence in sentences)
-                print(f"ASR_PROGRESS:{processed:.3f}")
+                if progress_callback:
+                    progress_callback({"phase": "transcribing", "processed_audio_seconds": processed})
+                else:
+                    print(f"ASR_PROGRESS:{processed:.3f}")
         if generated is None:
             return {
                 "text": "",
@@ -424,10 +433,18 @@ def _transcribe(
     # Filter out None values to let mlx_whisper use its defaults
     kwargs = {k: v for k, v in kwargs.items() if v is not None}
 
-    return mlx_whisper.transcribe(
-        audio_path,
-        **kwargs,
-    )
+    if progress_callback:
+        progress_callback({"phase": "loading_model"})
+        # Explicit verbose mode is the legacy upload preview contract.
+        if verbose is True:
+            with contextlib.redirect_stdout(WhisperSegmentStream(sys.stdout, progress_callback)):
+                return mlx_whisper.transcribe(audio_path, **kwargs)
+        # The dependency exposes a measured frame counter on stderr when
+        # verbose=False. Preserve the decoding options and suppress text logs.
+        kwargs["verbose"] = False
+        with contextlib.redirect_stderr(WhisperFrameStream(sys.stderr, progress_callback)):
+            return mlx_whisper.transcribe(audio_path, **kwargs)
+    return mlx_whisper.transcribe(audio_path, **kwargs)
 
 
 def _postprocess_full_track_result(audio_path: str, result: dict, *, vad_post_filter: bool) -> dict:
@@ -486,6 +503,7 @@ def _transcribe_vad_guided(
     temperature: Optional[float],
     condition_on_previous_text: bool,
     verbose: Optional[bool],
+    progress_callback: ProgressCallback | None = None,
 ) -> dict:
     """Run transcription guided by Silero VAD / RMS fallback to skip silent parts."""
     import numpy as np
@@ -506,6 +524,8 @@ def _transcribe_vad_guided(
 
     def full_track_fallback(reason: str, *, vad_windows_count: int | None = None) -> dict:
         """Keep VAD an optimization: it must never suppress a transcription."""
+        if progress_callback:
+            progress_callback({"phase": "retrying_full_track", "force": True})
         result = _transcribe(
             audio_path=audio_path,
             model=model,
@@ -516,6 +536,7 @@ def _transcribe_vad_guided(
             temperature=temperature,
             condition_on_previous_text=condition_on_previous_text,
             verbose=verbose,
+            **({"progress_callback": progress_callback} if progress_callback else {}),
         )
         metadata = result.get("metadata")
         if not isinstance(metadata, dict):
@@ -531,6 +552,8 @@ def _transcribe_vad_guided(
         )
         return result
 
+    if progress_callback:
+        progress_callback({"phase": "detecting_speech"})
     source_path = Path(audio_path)
     canonical = canonical_wav_info(source_path)
     samples = None
@@ -594,6 +617,20 @@ def _transcribe_vad_guided(
         if end - start < 0.1:
             continue
 
+        # Inner decoder timestamps are relative to the temporary audio slice.
+        # Completed windows account for skipped silence on the source timeline.
+        def window_progress(detail: dict) -> None:
+            if not progress_callback:
+                return
+            measured = seconds(detail.get("processed_audio_seconds"))
+            if detail.get("phase") == "transcribing":
+                progress_callback({
+                    "phase": "transcribing",
+                    "processed_audio_seconds": min(end, start + (measured or 0.0)),
+                })
+            elif idx == 0:
+                progress_callback({"phase": detail.get("phase")})
+
         # Use context manager or NamedTemporaryFile cleanly.
         fd, tmp_path = tempfile.mkstemp(suffix=".wav")
         os.close(fd)
@@ -629,6 +666,7 @@ def _transcribe_vad_guided(
                 temperature=temperature,
                 condition_on_previous_text=condition_on_previous_text,
                 verbose=verbose,
+                **({"progress_callback": window_progress} if progress_callback else {}),
             )
 
             # Shift segment timestamps
@@ -646,6 +684,8 @@ def _transcribe_vad_guided(
             text = res.get("text", "").strip()
             if text:
                 combined_text_parts.append(text)
+            if progress_callback:
+                progress_callback({"phase": "transcribing", "processed_audio_seconds": end})
         finally:
             try:
                 if os.path.exists(tmp_path):
@@ -664,6 +704,8 @@ def _transcribe_vad_guided(
             vad_windows_count=len(raw_windows),
         )
 
+    if progress_callback:
+        progress_callback({"phase": "transcribing", "processed_audio_seconds": duration, "force": True})
     return {"text": combined_text, "segments": combined_segments}
 
 
@@ -682,8 +724,13 @@ def transcribe_file_sync(
     vad_guided: bool = VAD_GUIDED_DEFAULT,
     vad_post_filter: bool = VAD_POST_FILTER_DEFAULT,
     audio_duration_seconds: float | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> dict:
     """Run transcription synchronously for the given file."""
+    reporter = ProgressReporter(progress_callback) if progress_callback else None
+    extra = {"progress_callback": reporter} if reporter else {}
+    if reporter:
+        reporter({"phase": "preparing_audio"})
     if vad_guided:
         result = _transcribe_vad_guided(
             audio_path=audio_path,
@@ -695,7 +742,10 @@ def transcribe_file_sync(
             temperature=temperature,
             condition_on_previous_text=condition_on_previous_text,
             verbose=verbose,
+            **extra,
         )
+        if reporter:
+            reporter({"phase": "finalizing_track", "processed_audio_seconds": audio_duration_seconds})
         return _postprocess_full_track_result(audio_path, result, vad_post_filter=False)
     result = _transcribe(
         audio_path=audio_path,
@@ -708,7 +758,10 @@ def transcribe_file_sync(
         condition_on_previous_text=condition_on_previous_text,
         verbose=verbose,
         audio_duration_seconds=audio_duration_seconds,
+        **extra,
     )
+    if reporter:
+        reporter({"phase": "finalizing_track", "processed_audio_seconds": audio_duration_seconds})
     return _postprocess_full_track_result(audio_path, result, vad_post_filter=vad_post_filter)
 
 
@@ -783,30 +836,32 @@ async def transcribe_stream_generator(
                         print(f"DOWNLOAD_COMPLETE:{model}")
                         sys.stdout.flush()
 
-                if str_to_bool(vad_guided, VAD_GUIDED_DEFAULT):
-                    res = _postprocess_full_track_result(audio_path, _transcribe_vad_guided(
-                        audio_path=audio_path,
-                        model=model,
-                        language=language,
-                        task=task,
-                        word_timestamps=str_to_bool(word_timestamps),
-                        initial_prompt=initial_prompt,
-                        temperature=temperature,
-                        condition_on_previous_text=str_to_bool(condition_on_previous_text, False),
-                        verbose=True,
-                    ), vad_post_filter=False)
-                else:
-                    res = _postprocess_full_track_result(audio_path, _transcribe(
-                        audio_path=audio_path,
-                        model=model,
-                        language=language,
-                        task=task,
-                        word_timestamps=str_to_bool(word_timestamps),
-                        initial_prompt=initial_prompt,
-                        temperature=temperature,
-                        condition_on_previous_text=str_to_bool(condition_on_previous_text, False),
-                        verbose=True,
-                    ), vad_post_filter=str_to_bool(vad_post_filter, VAD_POST_FILTER_DEFAULT))
+                from local_asr_server.audio_intelligence.audio_io import canonical_wav_info
+                canonical = canonical_wav_info(Path(audio_path))
+                duration = canonical.duration_seconds if canonical else None
+                tracker = TrackProgress({"id": "file", "label": audio_filename or "Audio"}, 0, 1, duration)
+
+                def progress(detail):
+                    update = tracker.update(detail)
+                    if update is not None:
+                        _, payload = update
+                        q.put({"type": "progress", "step": "transcribing", "progress_detail": payload})
+
+                res = transcribe_file_sync(
+                    audio_path=audio_path,
+                    model=model,
+                    language=language,
+                    task=task,
+                    word_timestamps=str_to_bool(word_timestamps),
+                    initial_prompt=initial_prompt,
+                    temperature=temperature,
+                    condition_on_previous_text=str_to_bool(condition_on_previous_text, False),
+                    verbose=True,
+                    vad_guided=str_to_bool(vad_guided, VAD_GUIDED_DEFAULT),
+                    vad_post_filter=str_to_bool(vad_post_filter, VAD_POST_FILTER_DEFAULT),
+                    audio_duration_seconds=duration,
+                    progress_callback=progress,
+                )
                 transcribe_result.update(res)
             logger.info(f"[Transcriber] [Worker Thread] Transcription completed successfully")
         except Exception as e:
@@ -820,7 +875,9 @@ async def transcribe_stream_generator(
     while t.is_alive() or not q.empty():
         try:
             msg = q.get_nowait()
-            logger.info(f"[Transcriber] [Live Segment] {msg}")
+            if isinstance(msg, dict):
+                yield json.dumps(msg, ensure_ascii=False) + "\n"
+                continue
 
             if msg.startswith("DOWNLOAD_PROGRESS:"):
                 parts = msg.split(":")

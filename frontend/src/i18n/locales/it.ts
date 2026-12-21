@@ -27,7 +27,13 @@ const it = {
 
   meetingProgress: {
     measuredItems: "degli elementi",
-    trackWaiting: "Traccia {track} · durata {duration} · avanzamento non ancora disponibile",
+    noMeasurement: "Avanzamento non ancora disponibile",
+    preparingAudio: "Preparazione audio",
+    detectingSpeech: "Rilevamento voce",
+    retryingTrack: "Nuova elaborazione della traccia completa",
+    remoteProcessing: "Elaborazione con il provider configurato",
+    finalizingTrack: "Finalizzazione traccia audio",
+    trackPhase: "Traccia {track} ({current}/{total}) · durata {duration} · {phase}",
     measured: "della traccia",
     processing: "Elaborazione in corso",
     waitingTitle: "Elaborazione in attesa",

@@ -50,3 +50,13 @@ python3 scripts/ux_flows/startup.py
 These checks compare locale keys, replacement parameters and source references, switch languages and verify that initial workspace actions do not fetch tour, demo or insight detail chunks. The stress journey exercises all 18,000 hits in the search index and wraps across 240 pages.
 
 To compare a candidate with both the base and a previous iteration, add `--previous "$PREVIOUS_BUILD"` to the benchmark command. The order rotates across isolated contexts. The transcript sample records a second post-GC reading after searching for the letter T. The incremental value is the difference within each page, in KiB. Compare medians of those differences separately from idle heap. Search allocations include the rendered results. Record each source revision alongside the JSON and use identical production build settings. Gzip sizes are computed per asset before summing, separately for index JS/CSS and all emitted JS/CSS.
+
+## ASR progress
+
+`python3 scripts/ux_flows/progress.py` checks measured/indeterminate phases,
+source-track changes, explicit retry, reload and cancellation on the built UI.
+The browser activities E2E also records the same phase transitions over live SSE.
+Provider/worker tests verify Whisper frame counters, Nemotron segment timestamps,
+VAD offsets, fallback reset, bounded events and phase-only Speechmatics batch
+status. Synthetic fixtures do not establish native MLX performance or provider
+service availability.

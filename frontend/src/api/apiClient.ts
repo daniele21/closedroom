@@ -232,6 +232,7 @@ export interface ASRTrackProgress {
   schema_version: number;
   kind: 'asr_track_progress';
   phase: string;
+  attempt?: number;
   track_id?: string | null;
   track_label?: string | null;
   track_index: number;

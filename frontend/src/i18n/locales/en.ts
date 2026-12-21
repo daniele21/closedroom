@@ -27,7 +27,13 @@ const en = {
 
   meetingProgress: {
     measuredItems: "of items",
-    trackWaiting: "Track {track} · duration {duration} · progress not yet available",
+    noMeasurement: "Progress not yet available",
+    preparingAudio: "Preparing audio",
+    detectingSpeech: "Detecting speech",
+    retryingTrack: "Retrying full audio track",
+    remoteProcessing: "Processing with configured provider",
+    finalizingTrack: "Finalizing audio track",
+    trackPhase: "Track {track} ({current}/{total}) · duration {duration} · {phase}",
     measured: "of this track",
     processing: "Processing in progress",
     waitingTitle: "Processing waiting to start",

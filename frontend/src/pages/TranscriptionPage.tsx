@@ -507,6 +507,8 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
             const fingerprint = [
               detail.track_id,
               detail.track_index,
+              detail.phase,
+              detail.attempt,
               detail.processed_audio_seconds,
               detail.track_percent,
             ].join(':');
@@ -609,28 +611,37 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
             const event = JSON.parse(sanitized);
 
             if (event.type === 'progress') {
-              setProgressStatus(event.message);
-              setProgressStep(event.step || 'transcribing');
-
-              if (event.step === 'downloading' && event.percent !== undefined) {
+              if (isASRTrackProgress(event.progress_detail)) {
+                const incoming = event.progress_detail;
+                // The browser may know media duration even for non-WAV imports.
+                const knownDuration = incoming.audio_duration_seconds || duration;
+                const sourceDuration = Number.isFinite(knownDuration) && knownDuration > 0 ? knownDuration : 0;
+                const processed = sourceDuration > 0
+                  ? Math.min(sourceDuration, incoming.processed_audio_seconds) : incoming.processed_audio_seconds;
+                const detail: ASRTrackProgress = {
+                  ...incoming, processed_audio_seconds: processed,
+                  audio_duration_seconds: sourceDuration > 0 ? sourceDuration : null,
+                  track_percent: sourceDuration > 0 && incoming.phase === 'transcribing'
+                    ? Math.min(99, Math.floor(processed / sourceDuration * 100)) : 0,
+                };
+                setASRProgress(detail);
+                setProgressStatus(formatASRTrackProgressStatus(detail, t));
+                setProgressStep('transcribing');
+              } else if (event.step === 'downloading' && event.percent !== undefined) {
+                setProgressStatus(event.message);
+                setProgressStep('downloading');
                 setProgressPercent(Math.round(event.percent));
-              } else if (event.step === 'transcribing') {
-                setLiveConsoleLines((prev) => [...prev, event.message]);
-                
+              } else if (event.step === 'transcribing' && typeof event.message === 'string') {
+                // Preserve the live text preview, but never derive a track
+                // percentage from a slice-relative timestamp or log line.
+                setLiveConsoleLines((prev) => [...prev, event.message].slice(-500));
                 const textMatch = event.message.match(/\]\s*(.*)$/);
                 if (textMatch && textMatch[1].trim()) {
                   setLivePreviewText((prev) => prev + (prev ? ' ' : '') + textMatch[1].trim());
                 }
-
-                const match = event.message.match(/\[(\d{2}):(\d{2})\.(\d{2,3})\s*-->\s*(\d{2}):(\d{2})\.(\d{2,3})\]/);
-                if (match && duration > 0) {
-                  const endMin = parseInt(match[4], 10);
-                  const endSec = parseInt(match[5], 10);
-                  const endMs  = parseInt(match[6], 10);
-                  const seconds = (endMin * 60) + endSec + (endMs / (match[6].length === 2 ? 100 : 1000));
-                  const percent = Math.min(Math.round((seconds / duration) * 100), 100);
-                  setProgressPercent(percent);
-                }
+              } else if (typeof event.message === 'string') {
+                setProgressStatus(event.message);
+                setProgressStep(event.step || 'transcribing');
               }
             } else if (event.type === 'error') {
               throw new Error(event.message || event.error);

@@ -387,46 +387,20 @@ def _run_transcribe_worker() -> None:
     import contextlib
     from local_asr_server.transcriber import transcribe_file_sync
 
-    class IPCStdoutCapture:
-        def __init__(self):
-            self._buffer = []
+    def report(detail: dict) -> None:
+        sys.__stdout__.write(json.dumps({"type": "progress", **detail}, ensure_ascii=False) + "\n")
+        sys.__stdout__.flush()
 
-        def write(self, data: str) -> None:
-            if not data:
-                return
-            self._buffer.append(data)
-            if data.endswith("\n"):
-                line = "".join(self._buffer).rstrip("\r\n")
-                self._buffer = []
-                if line:
-                    if line.startswith("ASR_PROGRESS:"):
-                        processed = float(line.split(":", 1)[1])
-                        sys.__stdout__.write(json.dumps({
-                            "type": "progress",
-                            "phase": "transcribing",
-                            "processed_audio_seconds": processed,
-                        }, ensure_ascii=False) + "\n")
-                        sys.__stdout__.flush()
-                    elif line.startswith("DOWNLOAD_PROGRESS:"):
-                        parts = line.split(":")
-                        if len(parts) >= 4:
-                            percent = float(parts[1])
-                            sys.__stdout__.write(json.dumps({"type": "progress", "percent": percent, "message": line}, ensure_ascii=False) + "\n")
-                            sys.__stdout__.flush()
-                    else:
-                        sys.__stdout__.write(json.dumps({"type": "progress", "message": line}, ensure_ascii=False) + "\n")
-                        sys.__stdout__.flush()
-
-        def flush(self) -> None:
-            sys.__stdout__.flush()
-
+    # Keep ordinary engine stdout outside the structured protocol. In
+    # particular, do not interpret transcript text or log timestamps as progress.
     try:
         config_str = sys.stdin.read()
         kwargs = json.loads(config_str)
+        # Job IPC carries measured metadata, never verbose transcript output.
+        kwargs["verbose"] = False
         
-        capture = IPCStdoutCapture()
-        with contextlib.redirect_stdout(capture):
-            result = transcribe_file_sync(**kwargs)
+        with contextlib.redirect_stdout(sys.stderr):
+            result = transcribe_file_sync(**kwargs, progress_callback=report)
             
         sys.__stdout__.write(json.dumps({"type": "result", "data": result}, ensure_ascii=False) + "\n")
         sys.__stdout__.flush()

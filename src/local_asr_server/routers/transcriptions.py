@@ -305,10 +305,13 @@ async def transcribe_upload(
                 if provider != ASR_PROVIDER_LOCAL:
                     async def cloud_event_generator():
                         try:
+                            from local_asr_server.runtime.asr_progress import TrackProgress
+                            tracker = TrackProgress({"id": "file", "label": file.filename or "Audio"}, 0, 1, None)
+                            _, detail = tracker.update({"phase": "remote_processing"})
                             yield json.dumps({
                                 "type": "progress",
-                                "step": "submitting",
-                                "message": "Submitting cloud ASR job...",
+                                "step": "transcribing",
+                                "progress_detail": detail,
                             }) + "\n"
                             payload = await asyncio.to_thread(
                                 use_case.run,
