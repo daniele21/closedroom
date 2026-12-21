@@ -1,4 +1,5 @@
-import { compareAnchors, placeMarkers } from './placeMarkers';
+import { searchPages } from './transcriptSearch';
+import { orderedForMarkers, placeMarkers } from './placeMarkers';
 import { useTranscriptJump, type TranscriptJump } from './useTranscriptJump';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { RecordingNote, RecordingScreenshot, TranscriptionSegment } from '../../api/apiClient';
@@ -122,32 +123,18 @@ export default function TranscriptTextView({
     [segments],
   );
 
-  // One offset per matching segment avoids rescanning every match for every highlight.
   const currentMark = useRef<HTMLElement>(null);
   const [searchRequest, setSearchRequest] = useState(0);
-  const { matches, offsets } = useMemo(() => {
-    const matches: number[] = [];
-    const offsets = new Map<number, number>();
-    if (searchTerm.trim()) {
-      const query = searchTerm.toLowerCase();
-      segments.forEach((segment, index) => {
-        const text = segment.text.toLowerCase();
-        let pos = text.indexOf(query);
-        if (pos >= 0) offsets.set(segment.id, matches.length);
-        while (pos >= 0) {
-          matches.push(index);
-          pos = text.indexOf(query, pos + query.length);
-        }
-      });
-    }
-    return { matches, offsets };
-  }, [searchTerm, segments]);
+  const search = useMemo(
+    () => searchPages(segments, searchTerm, SEGMENTS_PER_PAGE),
+    [searchTerm, segments],
+  );
 
   const jumpToMatch = (matchIdx: number) => {
-    if (!matches.length) return;
-    const index = ((matchIdx % matches.length) + matches.length) % matches.length;
+    if (!search.total) return;
+    const index = ((matchIdx % search.total) + search.total) % search.total;
     setCurrentMatchIndex(index);
-    setCurrentPage(Math.floor(matches[index] / SEGMENTS_PER_PAGE));
+    setCurrentPage(search.pageFor(index));
     setSearchRequest(value => value + 1);
   };
 
@@ -158,8 +145,8 @@ export default function TranscriptTextView({
   useEffect(() => {
     if (!searchTerm.trim()) return;
     setCurrentMatchIndex(0);
-    if (matches.length) setCurrentPage(Math.floor(matches[0] / SEGMENTS_PER_PAGE));
-  }, [searchTerm, matches]);
+    if (search.total) setCurrentPage(search.pageFor(0));
+  }, [searchTerm, search]);
 
   // Paginated segments
   const pageSegments = useMemo(() => {
@@ -167,9 +154,14 @@ export default function TranscriptTextView({
     return segments.slice(start, start + SEGMENTS_PER_PAGE);
   }, [segments, currentPage]);
 
+  const offsets = useMemo(
+    () => search.offsetsFor(currentPage, pageSegments),
+    [search, currentPage, pageSegments],
+  );
+
   const hasMarkers = screenshots.length > 0 || notes.length > 0;
   const orderedSegments = useMemo(
-    () => hasMarkers ? [...segments].sort(compareAnchors) : [],
+    () => hasMarkers ? orderedForMarkers(segments) : [],
     [segments, hasMarkers],
   );
   const screenshotPlacement = useMemo(
@@ -558,14 +550,14 @@ export default function TranscriptTextView({
           {searchTerm.trim() && (
             <div className="flex items-center gap-1 text-text-secondary">
               <span aria-live="polite">
-                {matches.length > 0
-                  ? `${currentMatchIndex + 1}/${matches.length}`
+                {search.total > 0
+                  ? `${currentMatchIndex + 1}/${search.total}`
                   : (lang === 'it' ? 'Nessun risultato' : 'No matches')}
               </span>
-              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato precedente' : 'Previous match'} onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato precedente' : 'Previous match'} onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={search.total === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronUp className="w-4 h-4" />
               </Button>
-              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato successivo' : 'Next match'} onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato successivo' : 'Next match'} onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={search.total === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronDown className="w-4 h-4" />
               </Button>
             </div>

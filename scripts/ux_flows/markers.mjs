@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../../frontend/src/components/transcription
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { compareAnchors, placeMarkers } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
+const { orderedForMarkers, placeMarkers } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 
 function exhaustive(segments, markers) {
   const anchored = new Map();
@@ -29,8 +29,13 @@ function exhaustive(segments, markers) {
 }
 
 function sweep(segments, markers) {
-  return placeMarkers([...segments].sort(compareAnchors), markers, m => m.id);
+  return placeMarkers(orderedForMarkers(segments), markers, m => m.id);
 }
+
+// A chronological ASR response should never be duplicated even with active markers.
+const chronological = Object.freeze([{ id: 0, start: 0, end: 1 }, { id: 1, start: 1, end: 2 }]);
+assert.equal(orderedForMarkers(chronological), chronological);
+assert.deepEqual(orderedForMarkers(Object.freeze([...chronological].reverse())), chronological);
 
 // Fixed seed, deliberately small coordinate range for ties, gaps and overlaps.
 let seed = 127;

@@ -24,7 +24,7 @@ import {
   Target,
 } from 'lucide-react';
 import { ApiClient, Meeting } from '../api/apiClient';
-import { getDemoMeetings } from '../features/demo/demoData';
+import { useDemoData } from '../features/demo/useDemoData';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -147,6 +147,7 @@ export default function DashboardPage({
   demoMode = false,
   onActivateDemo,
 }: DashboardPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
@@ -233,12 +234,12 @@ export default function DashboardPage({
   const load = async () => {
     try {
       setLoading(true);
-      if (demoMode) { setMeetings(getDemoMeetings(lang)); return; }
+      if (demo) { setMeetings(demo.getDemoMeetings(lang)); return; }
       const data = await ApiClient.listMeetings(120);
       setMeetings(data.items || []);
     } catch (error) {
       console.error('Failed to load meetings:', error);
-      setMeetings(demoMode ? getDemoMeetings(lang) : []);
+      setMeetings([]);
     } finally {
       setLoading(false);
     }

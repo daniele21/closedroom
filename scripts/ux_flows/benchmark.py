@@ -1,4 +1,4 @@
-"""Interleaved frontend comparison. Requires two production builds and Chromium."""
+"""Interleaved frontend comparison of two or three production builds on Chromium."""
 import argparse
 from collections import Counter
 import json
@@ -82,21 +82,37 @@ def sample(browser, build, name):
         heap = session.send("Runtime.getHeapUsage")
         result["heap_mib"] = round(heap["usedSize"] / 2**20, 2)
         result["nodes"] = page.locator("*").count()
+        if name == "transcript":
+            search = page.locator('[data-transcript-search], input[placeholder="Cerca nel testo..."]').first
+            search.fill("t")
+            page.get_by_text("1/18000", exact=True).first.wait_for()
+            page.wait_for_timeout(250)
+            session.send("HeapProfiler.collectGarbage")
+            used = session.send("Runtime.getHeapUsage")["usedSize"]
+            result["search_mib"] = round(used / 2**20, 3)
+            result["search_extra_kib"] = round((used - heap["usedSize"]) / 1024, 1)
         if name == "recording":
             stop.click()
             page.wait_for_url("**/#meeting/record-while-ai-busy-e2e")
         return result
 
 
-def compare(baseline, repeats, output):
+def compare(baseline, repeats, output, previous=None):
     builds = {"dev": baseline, "candidate": BUILD}
+    if previous:
+        builds["previous"] = previous
     results = {}
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(executable_path=os.getenv("CHROME_BINARY"))
         for name in CASES:
             rows = {key: [] for key in builds}
             for iteration in range(repeats + 1):
-                order = list(builds) if iteration % 2 else list(reversed(builds))
+                order = list(builds)
+                # Rotate and reverse so every build runs first and last.
+                shift = iteration % len(order)
+                order = order[shift:] + order[:shift]
+                if previous and iteration % 2:
+                    order.reverse()
                 for key in order:
                     row = sample(browser, builds[key], name)
                     if iteration:  # discard one warm-up per build and scenario
@@ -112,9 +128,13 @@ def compare(baseline, repeats, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--previous", type=Path, help="Optional pre-optimization build")
     parser.add_argument("--repeats", type=int, default=8)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.repeats < 1 or args.baseline.resolve() == BUILD:
         parser.error("Use two distinct build directories and at least one measured pair")
-    compare(args.baseline.resolve(), args.repeats, args.output)
+    previous = args.previous.resolve() if args.previous else None
+    if previous in {BUILD, args.baseline.resolve()}:
+        parser.error("Use a distinct previous build")
+    compare(args.baseline.resolve(), args.repeats, args.output, previous)

@@ -25,8 +25,6 @@ import NewRecordingPage from './pages/NewRecordingPage';
 import { Badge } from './components/ui/Badge';
 import { Button } from './components/ui/Button';
 import { DemoBanner } from './components/ui/DemoBanner';
-import { TourOverlay } from './features/tour/TourOverlay';
-import { TourRecordingMock } from './features/tour/TourRecordingMock';
 import { TOUR_STEPS, TourStepId, tourStepIndex } from './features/tour/tourSteps';
 import { Dialog, DialogTrigger } from './components/ui/Dialog';
 import { NewItemDialog } from './components/workspace/NewItemDialog';
@@ -34,6 +32,8 @@ import { nextOrigin, readOrigin, type WorkspaceOrigin } from './utils/workspaceO
 import { parseRecordingTranscriptionRoute, transcriptionSourceForPath } from './utils/transcriptionRoute';
 import './workspace.css';
 
+const TourOverlay = lazy(() => import('./features/tour/TourOverlay'));
+const TourRecordingMock = lazy(() => import('./features/tour/TourRecordingMock'));
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
 const TranscriptionPage = lazy(() => import('./pages/TranscriptionPage'));
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
@@ -643,12 +643,14 @@ function MainApp() {
       </div>
 
       {tourStep && (
-        <TourOverlay
-          step={TOUR_STEPS[tourStepIndex(tourStep)]}
-          onNext={advanceTour}
-          onBack={retreatTour}
-          onClose={closeTour}
-        />
+        <Suspense fallback={null}>
+          <TourOverlay
+            step={TOUR_STEPS[tourStepIndex(tourStep)]}
+            onNext={advanceTour}
+            onBack={retreatTour}
+            onClose={closeTour}
+          />
+        </Suspense>
       )}
     </div>
   );

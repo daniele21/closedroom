@@ -106,7 +106,7 @@ function popoverPosition(rect: SpotlightRect | null): {
   };
 }
 
-export function TourOverlay({ step, onNext, onBack, onClose }: TourOverlayProps) {
+export default function TourOverlay({ step, onNext, onBack, onClose }: TourOverlayProps) {
   const { t } = useTranslation();
   const [rect, setRect] = useState<SpotlightRect | null>(null);
   const currentIndex = tourStepIndex(step.id);

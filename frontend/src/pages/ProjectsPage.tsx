@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiClient, Project, ProjectItem, Recording } from '../api/apiClient';
-import { getDemoProjects } from '../features/demo/demoData';
+import { useDemoData } from '../features/demo/useDemoData';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
 import { Badge } from '../components/ui/Badge';
@@ -95,13 +95,14 @@ function restoreProjectView(): { name: string; range: TimeRangeState; query: str
 }
 
 export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = false }: ProjectsPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
   const savedProjectView = useMemo(restoreProjectView, []);
   const [loading, setLoading] = useState(() => !demoMode && projectViewSnapshot === null);
   const [projects, setProjects] = useState<Project[]>(() =>
-    demoMode ? getDemoProjects(lang) : (projectViewSnapshot ?? [])
+    demo ? demo.getDemoProjects(lang) : (projectViewSnapshot ?? [])
   );
   const [refreshing, setRefreshing] = useState(!demoMode && projectViewSnapshot !== null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -147,8 +148,8 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
   const loadProjects = async (movedId?: string) => {
     const generation = ++requestGeneration.current;
     setRefreshError(null);
-    if (demoMode) {
-      setProjects(getDemoProjects(lang));
+    if (demo) {
+      setProjects(demo.getDemoProjects(lang));
       setSelectedProjectName('ClosedRoom Beta Launch');
       setLoading(false);
       setRefreshing(false);

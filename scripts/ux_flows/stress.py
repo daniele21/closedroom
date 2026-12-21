@@ -41,6 +41,18 @@ def review(page):
     gallery = page.locator("[data-key-moment-id]")
     expect(gallery).to_have_count(6)
     search = page.locator("[data-transcript-search]").first
+    # Three hits per segment. Wrap backward and forward across all 240 pages.
+    search.fill("T")
+    expect(page.get_by_text(f"1/{3 * SEGMENTS}", exact=True)).to_be_visible()
+    search.press("Shift+Enter")
+    expect(page.get_by_text(f"{3 * SEGMENTS}/{3 * SEGMENTS}", exact=True)).to_be_visible()
+    last = page.locator(f'[data-transcript-segment-id="{SEGMENTS - 1}"] mark')
+    expect(last.last).to_have_attribute("aria-current", "true")
+    search.press("Enter")
+    first = page.locator('[data-transcript-segment-id="0"] mark')
+    expect(first.first).to_have_attribute("aria-current", "true")
+    search.press("Enter")
+    expect(first.nth(1)).to_have_attribute("aria-current", "true")
     search.fill("Synthetic turn 5970.")
     target = page.locator('[data-transcript-segment-id="5970"]')
     expect(target).to_be_visible()

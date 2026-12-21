@@ -6,6 +6,14 @@ export function compareAnchors(a: TranscriptionSegment, b: TranscriptionSegment)
   return a.start - b.start || b.end - a.end || b.id - a.id;
 }
 
+// The ASR response is usually already in sweep order. Never sort it in place.
+export function orderedForMarkers(segments: readonly TranscriptionSegment[]) {
+  for (let i = 1; i < segments.length; i++) {
+    if (compareAnchors(segments[i - 1], segments[i]) > 0) return [...segments].sort(compareAnchors);
+  }
+  return segments;
+}
+
 export function placeMarkers<T extends { timestamp: number; sequence: number }>(
   orderedSegments: readonly TranscriptionSegment[],
   markers: readonly T[],

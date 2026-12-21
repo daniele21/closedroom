@@ -49,12 +49,17 @@ def settings(page):
 
 
 def tour(page):
+    page.locator('[data-workspace-page=projects]').wait_for()
     menu(page, 1)
     popover = page.locator('[data-tour=guided-tour-popover]')
-    popover.locator('button').last.click()
+    page.locator('[data-tour=today-summary]').wait_for()
+    for _ in range(3):
+        popover.locator('button').last.click()
+    page.locator('[data-tour=mock-recording]').wait_for()
+    expect(page.locator('#new-meeting-project')).to_have_count(0)
     popover.locator('button').first.click()
     page.wait_for_url('**/#projects')
-    expect(popover).to_be_hidden()
+    expect(popover).to_have_count(0)
 
 
 def demo(page):
@@ -62,6 +67,11 @@ def demo(page):
     with page.expect_event("load"):
         menu(page, 2)
     page.wait_for_function("localStorage.demoMode==='true' && location.hash==='#home'")
+    page.get_by_role('button', name='View all actions →').click()
+    dialog = page.locator('[role=dialog]')
+    dialog.locator('input').wait_for()
+    page.keyboard.press('Escape')
+    expect(dialog).to_be_hidden()
     with page.expect_event("load"):
         menu(page, 2)
     page.wait_for_function("localStorage.demoMode==='false' && location.hash==='#projects'")

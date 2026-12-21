@@ -34,7 +34,7 @@ import { AdvancedDetailsAccordion } from '../components/workspace/MeetingWorkspa
 import { renderMarkdown } from '../utils/markdown';
 import { formatBytes, formatProjectDate, getDurationSeconds } from '../utils/formatters';
 import { useTranslation } from '../i18n/i18n';
-import { getDemoMeetings } from '../features/demo/demoData';
+import { useDemoData } from '../features/demo/useDemoData';
 import { AnalysisSetupModal, AnalysisSetupSelection } from '../components/ui/AnalysisSetupModal';
 import { ProjectPromptModal } from '../components/ui/ProjectPromptModal';
 import { Sheet, SheetContent, SheetHeader, SheetBody } from '../components/ui/Sheet';
@@ -196,6 +196,7 @@ function keyMomentContext(
 }
 
 export default function MeetingDetailPage({ recordingId, navigateTo, onBack, backLabel, demoMode = false }: MeetingDetailPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
   const goBack = () => (onBack ? onBack() : navigateTo('home'));
@@ -395,8 +396,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     });
     return groups;
   }, [screenshotGroups]);
-  const collapsedKeyMoments = useMemo(() => {
-    const groupedMembers = new Set(screenshotGroups.flatMap((group) => group.screenshot_ids));
+  const visibleKeyMoments = useMemo(() => {
+    if (showAllScreenshots) {
+      return screenshots.map((shot) => ({ shot, group: null as VisualManualScreenshotGroup | null, sortTime: shot.timestamp }));
+    }
     const items: Array<{ shot: RecordingScreenshot; group: VisualManualScreenshotGroup | null; sortTime: number }> = [];
 
     screenshotGroups.forEach((group) => {
@@ -406,15 +409,13 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       }
     });
     screenshots.forEach((shot) => {
-      if (!groupedMembers.has(shot.screenshot_id)) {
+      if (!groupByScreenshotId.has(shot.screenshot_id)) {
         items.push({ shot, group: null, sortTime: shot.timestamp });
       }
     });
-    return items.sort((left, right) => left.sortTime - right.sortTime || left.shot.sequence - right.shot.sequence);
-  }, [screenshotById, screenshotGroups, screenshots]);
-  const visibleKeyMoments = useMemo(() => showAllScreenshots
-    ? screenshots.map((shot) => ({ shot, group: null as VisualManualScreenshotGroup | null, sortTime: shot.timestamp }))
-    : collapsedKeyMoments.slice(0, 6), [showAllScreenshots, screenshots, collapsedKeyMoments]);
+    const collapsedKeyMoments = items.sort((left, right) => left.sortTime - right.sortTime || left.shot.sequence - right.shot.sequence);
+    return collapsedKeyMoments.slice(0, 6);
+  }, [showAllScreenshots, screenshots, screenshotGroups, screenshotById, groupByScreenshotId]);
   // Derive text only for visible cards. A marker can still open a hidden capture directly.
   const keyMomentContexts = useMemo(() => new Map(
     visibleKeyMoments.map(({ shot }) => [
@@ -558,8 +559,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       try {
         setError(null);
         let data: Meeting;
-        if (demoMode) {
-          const demoMeetings = getDemoMeetings(lang);
+        if (demo) {
+          const demoMeetings = demo.getDemoMeetings(lang);
           const matched = demoMeetings.find((m) => m.id === recordingId);
           if (!matched) {
             throw new Error(t('meeting.errorNotFound'));
