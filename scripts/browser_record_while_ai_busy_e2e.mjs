@@ -227,7 +227,7 @@ function fixtureServer(port) {
         recordings_dir: '/tmp/closedroom-e2e', meeting_detection_enabled: NOTIFICATION_START,
       });
     }
-    if (url.pathname === '/v1/projects' && req.method === 'GET') {
+    if (['/v1/projects', '/v1/project-summaries', '/v1/meeting-summaries'].includes(url.pathname) && req.method === 'GET') {
       return json(res, 200, { items: [] });
     }
     if (url.pathname === '/v1/system/audio/status' && req.method === 'GET') {

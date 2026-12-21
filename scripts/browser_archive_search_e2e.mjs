@@ -155,7 +155,14 @@ function fixtureServer(port) {
       counts.detail += 1;
       return json(res, 200, archiveMeeting);
     }
-    if (url.pathname === '/v1/meetings') {
+    if (url.pathname === '/v1/project-summaries') {
+      return json(res, 200, { items: [{ name: 'Archive E2E', is_unassigned: false, meeting_count: recentMeetings.length, latest_meeting_at: recentMeetings[0].created_at }] });
+    }
+    if (url.pathname === '/v1/project-overview') {
+      const name = url.searchParams.get('name');
+      return name === 'Archive E2E' ? json(res, 200, { project: { name, is_unassigned: false, items: recentMeetings.map(({recording, transcription, analysis_runs}) => ({ recording, transcription, analysis_runs })) } }) : json(res, 404, {detail: 'Unknown project'});
+    }
+    if (url.pathname === '/v1/meeting-summaries' || url.pathname === '/v1/meetings') {
       if (url.searchParams.has('q')) {
         counts.search += 1;
         const query = (url.searchParams.get('q') || '').toLowerCase();
@@ -167,7 +174,9 @@ function fixtureServer(port) {
           ? (query.includes('sequoia') ? [archivedMeeting] : [])
           : (query.includes('sequoia') ? [archiveMeeting] : recentMeetings);
         return json(res, 200, {
-          items: items.slice((page - 1) * limit, page * limit),
+          items: items.slice((page - 1) * limit, page * limit).map(item => url.pathname === "/v1/meeting-summaries"
+            ? { id: item.id, recording: { title: item.recording.title, archived_at: item.recording.archived_at },
+                project_name: item.project_name, created_at: item.created_at } : item),
           total: isArchived ? items.length : (query.includes('sequoia') ? 1 : 130),
           page,
           limit,

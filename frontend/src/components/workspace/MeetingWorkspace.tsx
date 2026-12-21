@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Meeting, Project } from '../../api/apiClient';
+import { Meeting, ProjectSummary } from '../../api/apiClient';
 import { ANALYSIS_TYPE_LABELS } from '../../api/config';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -583,14 +583,18 @@ export function ProjectSidebar({
   query,
   onQueryChange,
   onSelect,
+  onIntent,
+  onIntentEnd,
   isCollapsed = false,
   onToggleCollapse,
 }: {
-  projects: Project[];
+  projects: ProjectSummary[];
   selectedName: string;
   query: string;
   onQueryChange: (value: string) => void;
   onSelect: (name: string) => void;
+  onIntent?: (name: string) => void;
+  onIntentEnd?: (name: string) => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
 }) {
@@ -649,10 +653,14 @@ export function ProjectSidebar({
           const isSelected = selectedName === project.name;
           if (isCollapsed) {
             return (
-              <Tooltip key={project.name} content={`${project.name} (${project.items.length} meeting)`}>
+              <Tooltip key={project.name} content={`${project.name} (${project.meeting_count} meeting)`}>
                 <button
                   type="button"
                   onClick={() => onSelect(project.name)}
+                  onPointerEnter={event => { if (event.pointerType === 'mouse') onIntent?.(project.name); }}
+                  onPointerLeave={() => onIntentEnd?.(project.name)}
+                  onFocus={() => onIntent?.(project.name)}
+                  onBlur={() => onIntentEnd?.(project.name)}
                   className={cn(
                     'h-10 w-10 flex items-center justify-center rounded-xl border text-xs font-bold transition-premium shrink-0',
                     isSelected
@@ -670,6 +678,10 @@ export function ProjectSidebar({
               key={project.name}
               type="button"
               onClick={() => onSelect(project.name)}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') onIntent?.(project.name); }}
+              onPointerLeave={() => onIntentEnd?.(project.name)}
+              onFocus={() => onIntent?.(project.name)}
+              onBlur={() => onIntentEnd?.(project.name)}
               className={cn(
                 'rounded-xl border px-3 py-2 text-left transition-premium w-full shrink-0',
                 isSelected
@@ -679,7 +691,7 @@ export function ProjectSidebar({
             >
               <span className="block truncate text-sm font-medium">{project.name}</span>
               <span className={cn('mt-0.5 block text-[11px]', isSelected ? 'text-white/75' : 'text-text-muted')}>
-                {project.items.length} meeting
+                {project.meeting_count} meeting
               </span>
             </button>
           );

@@ -90,6 +90,7 @@ def catalog(page):
                             "total": len(matches), "has_more": end < len(matches)})
 
     page.route("**/v1/meetings?*", serve)
+    page.route("**/v1/meeting-summaries?*", serve)
     search = page.get_by_role("searchbox")
     search.fill("Synthetic meeting")
     rows = page.locator("[data-return-row=library]")

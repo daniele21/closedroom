@@ -30,7 +30,7 @@ def transcribe(page):
         m.created_at = m.recording.created_at = new Date().toISOString();
         return m;
     }""")
-    page.route(re.compile(r"/v1/meetings(?:\?|$)"),
+    page.route(re.compile(r"/v1/(?:meetings|meeting-summaries)(?:\?|$)"),
                lambda route: route.fulfill(json={"items": [row], "total": 1}))
     page.goto(page.url.split("#")[0] + "#home")
     page.get_by_text(title).first.click()
@@ -88,7 +88,7 @@ def speaker(page):
     page.route("**/v1/recordings/e2e-meeting/audio", audio)
     tab(page, "transcript")
     button(page, "Verify voice").click()
-    button(page, "Play sample").click()
+    page.get_by_role("button", name=re.compile(r"^Play sample · \d+s$")).click()
     page.wait_for_function("Array.from(document.querySelectorAll('audio')).some(a => a.currentTime > 0)")
     tab(page, "transcript")
     expect(page.locator("[data-transcript-turn]").first).to_contain_text("Decision: ship")
@@ -172,6 +172,49 @@ def advanced(page):
     expect(page.locator("[data-transcript-turn]").first).to_contain_text("Decision: ship")
 
 
+def compact_demand(page):
+    page.set_viewport_size({"width": 900, "height": 680})
+    reads = []
+    reconciliations = []
+    def compact(route):
+        meeting = route.fetch().json()
+        meeting['transcription'].pop('segments', None)
+        meeting['transcription'].pop('source_tracks', None)
+        brief = dict(id='compact-brief', recording_id=meeting['id'], status='completed',
+                     analysis_type='meeting_brief', result_markdown='Compact primary note\n\n' + '\n\n'.join('Evidence paragraph ' + str(i) for i in range(60)),
+                     created_at=1788627601)
+        route.fulfill(json={**meeting, 'analysis_runs': [brief], 'latest_analysis': {'meeting_brief': brief}})
+    def read_turns(route):
+        reads.append(1)
+        route.continue_()
+    def reconcile(route):
+        reconciliations.append(1)
+        route.fulfill(json={'status': 'no_verified_diarization', 'linked_segments': 0})
+    page.route('**/v1/meetings/e2e-meeting', compact)
+    page.route('**/v1/recordings/e2e-meeting/screenshots', lambda route: route.fulfill(json={'items': [], 'total': 0}))
+    page.route('**/v1/transcriptions/e2e-transcription', read_turns)
+    page.route('**/v1/transcriptions/e2e-transcription/speaker-review/auto-link', reconcile)
+    page.reload()
+    expect(page.get_by_text('Compact primary note', exact=True)).to_be_visible()
+    expect(page.locator('#meeting-tab-analysis')).to_have_attribute('aria-selected', 'true')
+    companion = page.locator('[data-meeting-transcript-companion]')
+    expect(companion).to_be_attached()
+    assert companion.bounding_box()['y'] > 780, 'Reference transcript must be below the near-viewport threshold'
+    assert not reads and not reconciliations, 'Hidden reference transcript started rich reads or reconciliation'
+    companion.scroll_into_view_if_needed()
+    expect(companion.locator('[data-transcript-turn]').first).to_contain_text('Decision: ship')
+    assert len(reads) == 1 and len(reconciliations) == 1, (reads, reconciliations)
+    page.locator('#meeting-tab-transcript').click()
+    expect(page.locator('[data-transcript-turn]').first).to_contain_text('Decision: ship')
+    assert len(reads) == 1
+    page.goto(page.url.split('#')[0] + '#home')
+    page.goto(page.url.split('#')[0] + '#meeting/e2e-meeting')
+    expect(page.locator('#meeting-tab-analysis')).to_have_attribute('aria-selected', 'true')
+    page.locator('#meeting-tab-transcript').click()
+    expect(page.locator('[data-transcript-turn]').first).to_contain_text('Decision: ship')
+    assert len(reads) == 1 and len(reconciliations) == 2, (reads, reconciliations)
+
+
 if __name__ == "__main__":
     run(4, "meeting_preparation", "#meeting/e2e-prepare-meeting", transcribe, "Transcribe today's meeting")
     run(14, "saved_meeting", "#meeting/e2e-meeting", direct, "Direct link fallback")
@@ -181,3 +224,4 @@ if __name__ == "__main__":
     run(18, "saved_meeting", "#meeting/e2e-meeting", timeline, "Timed markers across transcript pages")
     run(19, "saved_meeting", "#meeting/e2e-meeting", details, "Rename and archive")
     run(21, "saved_meeting", "#meeting/e2e-meeting", advanced, "Leave advanced configuration")
+    run(35, "saved_meeting", "#meeting/e2e-meeting", compact_demand, "Compact meeting demand and cache reuse")

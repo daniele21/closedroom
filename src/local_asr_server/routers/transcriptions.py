@@ -57,6 +57,8 @@ from local_asr_server.schemas import (
     AnalysisPipelineRequest,
 )
 from local_asr_server.routers.helpers import _build_projects
+from local_asr_server.routers.project_reads import project_summaries, _project_overview_items
+from local_asr_server.read_projections import compact_recordings
 from local_asr_server.asr_provider import ASR_PROVIDER_LOCAL
 from local_asr_server.transcription_diarization import (
     DIARIZATION_PROVIDER_DISABLED,
@@ -168,9 +170,33 @@ def _maybe_start_meeting_pipeline(app: Any, recording_id: str, transcription_id:
 
 
 @router.get("/v1/transcription/source-data")
-def transcription_source_data(request: Request, limit: int = 100):
-    recordings = get_services(request.app).recordings.list(limit=max(1, min(limit, 200)))
-    projects = _build_projects(request.app)
+def transcription_source_data(request: Request, limit: int = 100, compact: bool = False, include_recordings: bool = True):
+    services = get_services(request.app)
+    if compact:
+        recordings = []
+        projects = project_summaries(services.catalog) if include_recordings else {"items": []}
+        if include_recordings:
+            with services.catalog.connection() as conn:
+                ids = [row["id"] for row in conn.execute(
+                    "SELECT id FROM recordings WHERE (archived_at IS NULL OR archived_at = '') ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (max(1, min(limit, 100)),),
+                )]
+            by_id = compact_recordings(services.catalog, ids)
+            recordings = [by_id[recording_id] for recording_id in ids if recording_id in by_id]
+            by_project = {project["name"]: {**project, "items": []} for project in projects["items"]}
+            for item in _project_overview_items(services, recordings):
+                rec = item["recording"]
+                name = (rec.get("project_name") or "").strip() or "Senza progetto"
+                transcript = item["transcription"]
+                by_project.setdefault(name, {"name": name, "is_unassigned": name == "Senza progetto", "items": []})["items"].append({
+                    "recording": {"id": rec["id"]},
+                    "transcription": {"id": transcript["id"], "merged_sources": transcript.get("merged_sources")} if transcript else None,
+                    "analysis": bool(item["analysis"]),
+                })
+            projects = {"items": list(by_project.values())}
+    else:
+        recordings = services.recordings.list(limit=max(1, min(limit, 200)))
+        projects = _build_projects(request.app)
     settings = load_settings()
     return {
         "recordings": recordings,

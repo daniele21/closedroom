@@ -1,4 +1,5 @@
 import React from 'react';
+import type { Recording } from '../../../api/apiClient';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Select } from '../../../components/ui/Select';
@@ -10,6 +11,9 @@ import { useTranslation } from '../../../i18n/i18n';
 interface ConfigureStepProps {
   selectedFile: File | null;
   selectedRecordingId: string | null;
+  selectedRecording: Recording | null;
+  previewUrl: string | null;
+  onAudioDuration: (duration: number) => void;
   isProcessing: boolean;
   goToUploadStep: () => void;
   targetLanguage: string;
@@ -44,6 +48,9 @@ interface ConfigureStepProps {
 export default function ConfigureStep({
   selectedFile,
   selectedRecordingId,
+  selectedRecording,
+  previewUrl,
+  onAudioDuration,
   isProcessing,
   goToUploadStep,
   targetLanguage,
@@ -82,9 +89,9 @@ export default function ConfigureStep({
         <div className="flex items-center gap-3 pr-2 min-w-0">
           <span className="text-xl">🎧</span>
           <div className="truncate leading-none">
-            <strong className="text-xs text-text-primary font-bold truncate block">{selectedFile?.name}</strong>
+            <strong className="text-xs text-text-primary font-bold truncate block">{selectedRecording?.title || selectedFile?.name}</strong>
             <span className="text-[10px] text-text-muted mt-1 block">
-              {selectedFile ? (selectedFile.size / (1024 * 1024)).toFixed(2) : '0'} MB
+              {((selectedRecording?.bytes_written || selectedFile?.size || 0) / (1024 * 1024)).toFixed(2)} MB
             </span>
           </div>
         </div>
@@ -259,7 +266,10 @@ export default function ConfigureStep({
               {t('transcription.audioTrackTitle')}
             </h3>
 
-            <audio ref={audioRef} controls className="w-full mt-2" />
+            <audio ref={audioRef} src={previewUrl || undefined} preload="metadata" onLoadedMetadata={event => {
+              const duration = event.currentTarget.duration;
+              if (Number.isFinite(duration)) onAudioDuration(duration);
+            }} controls className="w-full mt-2" />
 
             <Button size="lg" className="w-full mt-4" onClick={startTranscription}>
               🚀 {t('transcription.btnTranscribeAudio')}

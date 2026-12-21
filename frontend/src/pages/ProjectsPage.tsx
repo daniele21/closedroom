@@ -1,5 +1,5 @@
 import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
@@ -14,7 +14,8 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { ApiClient, Project, ProjectItem, Recording } from '../api/apiClient';
+import { ApiClient, ProjectItem, ProjectSummary, Recording } from '../api/apiClient';
+import { prefetchProjectOverview, useProjectOverview, useProjectSummaries } from '../features/projects/projectQueries';
 import { useDemoData } from '../features/demo/useDemoData';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
@@ -64,9 +65,7 @@ interface ProjectsPageProps {
 
 
 const PROJECT_VIEW_STORAGE_KEY = 'closedroom.projects.view';
-// Ephemeral, in-memory view snapshot. The backend remains the canonical project owner.
-// Show it immediately on return and always reconcile against the local API.
-let projectViewSnapshot: Project[] | null = null;
+const EMPTY_PROJECT_SUMMARIES: ProjectSummary[] = [];
 
 function restoreProjectView(): { name: string; range: TimeRangeState; query: string; showAll: boolean } {
   const fallback = { name: '', range: { mode: 'all' } as TimeRangeState, query: '', showAll: false };
@@ -100,14 +99,62 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
   const { showToast } = useToast();
 
   const savedProjectView = useMemo(restoreProjectView, []);
-  const [loading, setLoading] = useState(() => !demoMode && projectViewSnapshot === null);
-  const [projects, setProjects] = useState<Project[]>(() =>
-    demo ? demo.getDemoProjects(lang) : (projectViewSnapshot ?? [])
-  );
-  const [refreshing, setRefreshing] = useState(!demoMode && projectViewSnapshot !== null);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const requestGeneration = useRef(0);
+  const summaryQuery = useProjectSummaries(!demoMode);
+  const demoProjects = useMemo(() => demo ? demo.getDemoProjects(lang) : [], [demo, lang]);
+  const demoSummaries = useMemo<ProjectSummary[]>(() => demoProjects.map(project => ({
+    name: project.name,
+    is_unassigned: project.is_unassigned,
+    meeting_count: project.items.length,
+    latest_meeting_at: project.items[0]?.recording.created_at ?? null,
+  })), [demoProjects]);
+  const projects = demoMode ? demoSummaries : summaryQuery.data ?? EMPTY_PROJECT_SUMMARIES;
   const [selectedProjectName, setSelectedProjectName] = useState(savedProjectView.name);
+  const moveDestinationRef = useRef<string | null>(null);
+  const loading = !demoMode && summaryQuery.loading && summaryQuery.data === undefined;
+  const selectedSummary = projects.find(project => project.name === selectedProjectName)
+    ?? projects.find(project => project.name === moveDestinationRef.current)
+    ?? projects[0];
+  const overviewQuery = useProjectOverview(!demoMode && selectedSummary ? selectedSummary.name : null);
+  const selectedProject = demoMode
+    ? demoProjects.find(project => project.name === selectedSummary?.name)
+    : overviewQuery.data;
+  const refreshing = !demoMode && (
+    (summaryQuery.loading && summaryQuery.data !== undefined) ||
+    (overviewQuery.loading && selectedProject !== undefined)
+  );
+  const refreshError = summaryQuery.error || overviewQuery.error;
+
+  // Fetch only the next intentionally targeted overview, and cancel it when
+  // the user moves away. The currently selected project is a foreground read.
+  const intentRef = useRef<{ name: string; timer: ReturnType<typeof setTimeout>; controller: AbortController } | null>(null);
+  const cancelIntent = useCallback((name?: string) => {
+    const intent = intentRef.current;
+    if (!intent || (name !== undefined && intent.name !== name)) return;
+    clearTimeout(intent.timer);
+    intent.controller.abort();
+    intentRef.current = null;
+  }, []);
+  const handleProjectIntent = (name: string) => {
+    if (demoMode || name === selectedSummary?.name || intentRef.current?.name === name) return;
+    cancelIntent();
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prefetchProjectOverview(name, controller.signal);
+    }, 180);
+    intentRef.current = { name, timer, controller };
+  };
+  useEffect(() => () => cancelIntent(), [cancelIntent, demoMode]);
+  const selectProject = (name: string) => {
+    // Let an existing intent request become the foreground read (deduplicated
+    // by the cache); cancel a different, no-longer-relevant intent.
+    if (intentRef.current?.name !== name) cancelIntent();
+    setSelectedProjectName(name);
+    setInsightDialogOpen(false);
+  };
+  const retryProjects = () => {
+    void summaryQuery.refresh();
+    if (selectedSummary) void overviewQuery.refresh();
+  };
   const [sidebarQuery, setSidebarQuery] = useState(savedProjectView.query);
   const [projectRange, setProjectRange] = useState<TimeRangeState>(savedProjectView.range);
   const [editingRecordingId, setEditingRecordingId] = useState<string | null>(null);
@@ -145,70 +192,19 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     { mode: 'custom' as const, label: lang === 'it' ? 'Custom' : 'Custom' },
   ], [lang]);
 
-  const loadProjects = async (movedId?: string) => {
-    const generation = ++requestGeneration.current;
-    setRefreshError(null);
-    if (demo) {
-      setProjects(demo.getDemoProjects(lang));
-      setSelectedProjectName('ClosedRoom Beta Launch');
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-
-    // Do not remount the heavy route loader for a previously explored project.
-    // All reads and refreshes still go to the local canonical /v1/projects API.
-    if (projectViewSnapshot !== null) {
-      setProjects(projectViewSnapshot);
-      setLoading(false);
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    try {
-      const response = await ApiClient.listProjects();
-      if (generation !== requestGeneration.current) return;
-      const items = response.items || [];
-      // Projects are derived from recordings. Moving the last meeting can
-      // remove its source entirely. In that case follow the moved meeting.
-      if (movedId) {
-        const destination = items.find(project => project.items.some(item => item.recording.id === movedId));
-        if (destination) {
-          setSelectedProjectName(current => items.some(project => project.name === current) ? current : destination.name);
-        }
-      }
-      projectViewSnapshot = items;
-      setProjects(items);
-    } catch (err: unknown) {
-      if (generation !== requestGeneration.current) return;
-      const message = err instanceof Error ? err.message : String(err);
-      setRefreshError(message);
-      if (projectViewSnapshot === null) {
-        showToast(message || t('projects.loading') || 'Errore', 'error');
-      }
-    } finally {
-      if (generation === requestGeneration.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  };
+  useEffect(() => {
+    if (demoMode) setSelectedProjectName(demoProjects[0]?.name ?? '');
+  }, [demoMode, demoProjects]);
 
   useEffect(() => {
-    void loadProjects();
-    return () => { requestGeneration.current += 1; };
-  }, [demoMode, lang]);
-
-  useEffect(() => {
-    if (loading) return; // Wait for the canonical project list before validating a restored selection.
-    if (projects.length === 0) {
-      setSelectedProjectName('');
-      return;
+    // Check restored selection only when the canonical summary has arrived.
+    // If moving the last meeting removes the old bucket, follow its destination.
+    if (loading || (!demoMode && (summaryQuery.loading || summaryQuery.data === undefined))) return;
+    if (selectedProjectName !== (selectedSummary?.name ?? '')) {
+      setSelectedProjectName(selectedSummary?.name ?? '');
     }
-    if (!selectedProjectName || !projects.some((project) => project.name === selectedProjectName)) {
-      setSelectedProjectName(projects[0].name);
-    }
-  }, [projects, selectedProjectName, loading]);
+    moveDestinationRef.current = null;
+  }, [loading, demoMode, summaryQuery.loading, summaryQuery.data, selectedSummary, selectedProjectName]);
 
   // The Projects view alone owns its ephemeral selection and time filters.
   // Restoring a Meeting's origin never creates a second route or persistence owner.
@@ -222,14 +218,9 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     }));
   }, [loading, demoMode, selectedProjectName, projectRange, sidebarQuery, showAllTimeline]);
 
-  const selectedProject = useMemo(
-    () => projects.find((project) => project.name === selectedProjectName) || projects[0],
-    [projects, selectedProjectName]
-  );
-
   // Expose only the visible, assigned project while this page is mounted.
-  const recordingProject = !loading && !demoMode && selectedProject && !selectedProject.is_unassigned
-    ? selectedProject.name : '';
+  const recordingProject = !loading && !demoMode && selectedSummary && !selectedSummary.is_unassigned
+    ? selectedSummary.name : '';
   useEffect(() => {
     onProjectChange(recordingProject);
     return () => onProjectChange('');
@@ -289,7 +280,6 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
       await ApiClient.updateRecording(recording.id, { title });
       showToast(t('transcription.titleSaveSuccess'), 'success');
       setEditingRecordingId(null);
-      loadProjects();
     } catch (err: any) {
       showToast(t('transcription.titleSaveError', { error: err.message }), 'error');
     }
@@ -298,13 +288,20 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
   const handleConfirmProject = async (projectName: string) => {
     if (demoMode) return;
     if (!activeRecordingForProject) return;
+    const recordingId = activeRecordingForProject.id;
+    // Capture the anchor before the mutation triggers canonical invalidation.
+    rememberInPlace(recordingId);
+    // The recording owner limits names to 200 Unicode code points.
+    moveDestinationRef.current = Array.from(projectName.trim()).slice(0, 200).join('') || 'Senza progetto';
     try {
-      await ApiClient.updateRecording(activeRecordingForProject.id, { project_name: projectName });
+      const updated = await ApiClient.updateRecording(recordingId, { project_name: projectName });
+      // If the summary has already reconciled, do not resurrect an old move
+      // intent after receiving the response body.
+      if (moveDestinationRef.current !== null) moveDestinationRef.current = updated.project_name?.trim() || 'Senza progetto';
       showToast(t('transcription.projectUpdateSuccess'), 'success');
       setActiveRecordingForProject(null);
-      rememberInPlace(activeRecordingForProject.id);
-      await loadProjects(activeRecordingForProject.id);
     } catch (err: any) {
+      moveDestinationRef.current = null;
       showToast(t('transcription.projectUpdateError', { error: err.message }), 'error');
     }
   };
@@ -317,8 +314,8 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     navigateTo('recording');
   };
 
-  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading && !refreshing, demoMode);
-  const { remember, rememberInPlace } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading && !refreshing, demoMode);
+  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading && !refreshing && Boolean(selectedProject), demoMode);
+  const { remember, rememberInPlace } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading && !refreshing && !activeRecordingForProject && Boolean(selectedProject), demoMode);
 
   if (loading) {
     return (
@@ -328,18 +325,18 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     );
   }
 
-  if (!selectedProject && refreshError && !demoMode) {
+  if (!selectedSummary && refreshError && !demoMode) {
     return (
       <div role="alert" className="surface-supporting flex flex-wrap items-center gap-3 rounded-xl p-4 text-sm text-text-secondary">
         <span>{lang === 'it' ? 'Impossibile leggere i progetti locali.' : 'Could not load local projects.'}</span>
-        <Button size="sm" variant="secondary" onClick={() => void loadProjects()}>
+        <Button size="sm" variant="secondary" onClick={retryProjects}>
           {lang === 'it' ? 'Riprova' : 'Retry'}
         </Button>
       </div>
     );
   }
 
-  if (!selectedProject) {
+  if (!selectedSummary) {
     return (
       <EmptyState
         icon={FolderKanban}
@@ -376,13 +373,15 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
             <div className="flex-1 overflow-y-auto min-h-0 pr-1">
               <ProjectSidebar
                 projects={projects}
-                selectedName={selectedProject.name}
+                selectedName={selectedSummary.name}
                 query={sidebarQuery}
                 onQueryChange={setSidebarQuery}
                 onSelect={(name) => {
-                  setSelectedProjectName(name);
+                  selectProject(name);
                   setIsMobileDrawerOpen(false);
                 }}
+                onIntent={handleProjectIntent}
+                onIntentEnd={cancelIntent}
                 isCollapsed={false}
               />
             </div>
@@ -398,10 +397,12 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
         <div className={cn("hidden lg:block", !isSidebarCollapsed && "lg:self-start")} data-tour="project-sidebar">
           <ProjectSidebar
             projects={projects}
-            selectedName={selectedProject.name}
+            selectedName={selectedSummary.name}
             query={sidebarQuery}
             onQueryChange={setSidebarQuery}
-            onSelect={setSelectedProjectName}
+            onSelect={selectProject}
+            onIntent={handleProjectIntent}
+            onIntentEnd={cancelIntent}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={handleToggleSidebar}
           />
@@ -426,7 +427,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
                   <Badge variant={readyCount > 0 ? 'success' : 'info'}>{projectRangeLabel}</Badge>
                 </div>
                 <h1 className="mt-1.5 break-words text-xl font-bold text-text-primary">
-                  {selectedProject.name}
+                  {selectedSummary.name}
                 </h1>
               </div>
             </div>
@@ -449,13 +450,22 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
         )}
         {refreshError && (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-xs text-text-secondary">
-            <span>{lang === 'it' ? 'Dati precedenti: aggiornamento non riuscito.' : 'Showing previous data: refresh failed.'}</span>
-            <Button size="sm" variant="secondary" onClick={() => void loadProjects()}>
+            <span>{selectedProject
+              ? (lang === 'it' ? 'Dati precedenti: aggiornamento non riuscito.' : 'Showing previous data: refresh failed.')
+              : (lang === 'it' ? 'Impossibile leggere i dettagli del progetto.' : 'Could not load project details.')}</span>
+            <Button size="sm" variant="secondary" onClick={retryProjects}>
               {lang === 'it' ? 'Riprova' : 'Retry'}
             </Button>
           </div>
         )}
 
+        {!selectedProject && overviewQuery.loading && (
+          <section role="status" aria-busy="true" aria-live="polite" className="surface-supporting rounded-2xl p-4 text-sm text-text-secondary" data-tour="project-timeline">
+            {lang === 'it' ? 'Caricamento dettagli del progetto…' : 'Loading project details…'}
+          </section>
+        )}
+
+        {selectedProject && <>
         {/* Timeline of meetings - full width */}
         <section className="surface-supporting flex flex-col gap-3 rounded-2xl p-4" data-tour="project-timeline">
           <SectionHeader
@@ -616,6 +626,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
             </dl>
           </AdvancedDetailsAccordion>
         </div>
+        </>}
       </div>
 
       <ProjectPromptModal

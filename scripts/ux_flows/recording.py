@@ -1,5 +1,7 @@
 """Synthetic browser journeys. Native notifications, devices and TCC require macOS."""
 
+from urllib.parse import parse_qs, urlsplit
+
 from playwright.sync_api import Page, expect
 
 from uxrun import run
@@ -60,6 +62,12 @@ def _back(page: Page, origin: str) -> None:
 def project(page: Page) -> None:
     projects = [{"name": name, "items": [], "is_unassigned": False} for name in ("Mars", "Venus")]
     page.route("**/v1/projects*", lambda route: route.fulfill(json={"items": projects}))
+    page.route("**/v1/project-summaries", lambda route: route.fulfill(json={"items": [
+        {"name": p["name"], "is_unassigned": False, "meeting_count": 0, "latest_meeting_at": None}
+        for p in projects]}))
+    page.route("**/v1/project-overview?*", lambda route: route.fulfill(json={"project": next(
+        p for p in projects if p["name"] == parse_qs(urlsplit(route.request.url).query)["name"][0])}))
+
     page.locator('[data-tour="nav-projects"]').click()
     page.locator("aside").get_by_text("Venus", exact=True).click()
     _open_setup(page, "Venus")

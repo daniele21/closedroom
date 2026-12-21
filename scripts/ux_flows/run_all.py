@@ -1,11 +1,11 @@
-"""Run all 29 paths and the responsive matrix, checking for missing coverage."""
+"""Run all workspace and loading journeys, checking for missing or duplicate coverage."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-SUITES = ("meeting", "lists", "documents", "recording", "workspace", "visual")
+SUITES = ("meeting", "lists", "documents", "recording", "workspace", "visual", "project_loading")
 
 
 def execute(suite):
@@ -19,6 +19,6 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(execute, SUITES))
     numbers = sorted(int(n) for _, ids in results for n in ids)
-    if any(code for code, _ in results) or numbers != list(range(1, 31)):
+    if any(code for code, _ in results) or numbers != [*range(1, 31), 33, 34, 35]:
         sys.exit(f"Failed or incomplete UX run. Passed IDs: {numbers}")
-    print("29 journeys and responsive matrix passed on synthetic data.")
+    print("32 journeys and responsive matrix passed on synthetic data.")

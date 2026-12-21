@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bug,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ApiClient, CaptureWindow, Recording } from '../api/apiClient';
+import { useProjectSummaries } from '../features/projects/projectQueries';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
 import { capturePermissionFailureMessage, getNativeCaptureUnavailableMessage } from '../utils/capturePermissionMessages';
@@ -43,7 +44,6 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const autoStartClaimedRef = useRef<string | null>(null);
-  const [projectsList, setProjectsList] = useState<string[]>([]);
   const [permissionLoading, setPermissionLoading] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [showAudioRecovery, setShowAudioRecovery] = useState(false);
@@ -78,6 +78,12 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
   const selectedVisualWindow = captureWindows.find((window) => String(window.id) === visualWindowId);
   const recordingFlowLocked = recorder.isRecording || recorder.isPreparingRecording;
 
+  // Suggestions are optional. The user can type any project name directly.
+  // The disabled/hidden form does not need to pin or refresh its suggestions.
+  const { data: projectSummaries } = useProjectSummaries(!recordingFlowLocked);
+  const projectsList = useMemo(() => (projectSummaries ?? [])
+    .filter(project => !project.is_unassigned).map(project => project.name), [projectSummaries]);
+
   const captureModeOptions = [
     { value: 'both', label: t('recording.captureModeBoth') },
     { value: 'mic_only', label: t('recording.captureModeMicOnly') },
@@ -102,18 +108,6 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
     });
     return () => { cancelled = true; };
   }, [settingsRetry]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void ApiClient.listProjects().then((projects) => {
-      if (!cancelled) {
-        setProjectsList((projects.items || []).filter((project) => !project.is_unassigned).map((project) => project.name));
-      }
-    }).catch(() => {
-      // Suggestions are optional. The user can type any project name directly.
-    });
-    return () => { cancelled = true; };
-  }, []);
 
   const handleAuthorizeCapture = async () => {
     setPermissionLoading(true);

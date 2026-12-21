@@ -12,6 +12,8 @@ type SourceVisual = { contentType: string | null; title: string | null };
 interface MeetingSourcesGalleryProps {
   lang: string;
   notes: RecordingNote[];
+  notesState: string;
+  transcriptReady: boolean;
   screenshotsState: string;
   savedScreenshotCount: number;
   showAllScreenshots: boolean;
@@ -30,7 +32,7 @@ interface MeetingSourcesGalleryProps {
 // Presentational projection of the canonical Meeting's existing local notes/screenshots.
 // Never fetches media, changes persistence, infers visual evidence or owns playback.
 export function MeetingSourcesGallery({
-  lang, notes, screenshotsState, savedScreenshotCount, showAllScreenshots,
+  lang, notes, notesState, transcriptReady, screenshotsState, savedScreenshotCount, showAllScreenshots,
   canExpandScreenshots, hiddenScreenshotCount, visibleKeyMoments,
   keyMomentContexts, getVisualContext, screenshotTimestampLabel,
   onOpenScreenshot, onSeek, onToggleShowAll, onReloadScreenshots,
@@ -39,6 +41,7 @@ export function MeetingSourcesGallery({
   const [filter, setFilter] = useState<'all' | 'notes' | 'screenshots'>('all');
   const hasImages = screenshotsState === 'ready' && savedScreenshotCount > 0;
   const canFilter = hasImages && notes.length > 0;
+  const notesPending = notesState === 'idle' || notesState === 'loading';
   const active = canFilter ? filter : 'all';
   const filters = [
     ['all', lang === 'it' ? 'Tutte' : 'All', notes.length + savedScreenshotCount],
@@ -95,8 +98,10 @@ export function MeetingSourcesGallery({
         <section aria-label={lang === 'it' ? 'Note del meeting' : 'Meeting notes'} className="min-w-0 rounded-xl border border-border-subtle bg-bg-elevated p-4" data-meeting-user-notes="true">
           <h3 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Note prese durante il meeting' : 'Notes captured during the meeting'} <span className="text-text-muted">({notes.length})</span></h3>
           {notes.length === 0 ? (
-            <p className="mt-3 text-xs text-text-muted">
-              {lang === 'it' ? 'Nessuna nota manuale.' : 'No manual notes.'}
+            <p className="mt-3 text-xs text-text-muted" role={notesPending ? 'status' : undefined}>
+              {notesPending ? (lang === 'it' ? 'Caricamento note…' : 'Loading notes…')
+                : notesState === 'error' ? (lang === 'it' ? 'Note non disponibili.' : 'Notes unavailable.')
+                  : (lang === 'it' ? 'Nessuna nota manuale.' : 'No manual notes.')}
             </p>
           ) : (
             <div className="mt-3 space-y-2">
@@ -106,7 +111,7 @@ export function MeetingSourcesGallery({
         </section>
       )}
       <div className="min-w-0">
-        {screenshotsState === 'loading' && (
+        {(screenshotsState === 'idle' || screenshotsState === 'loading') && (
           <section
             className="rounded-xl border border-border-subtle bg-bg-surface/40 px-4 py-4"
             aria-label={lang === 'it' ? 'Screenshot del meeting' : 'Meeting screenshots'}
@@ -250,8 +255,9 @@ export function MeetingSourcesGallery({
                           </p>
                         )}
                         <p className="mt-2 max-h-14 overflow-hidden text-xs leading-relaxed text-text-secondary">
-                          {context?.excerpt || (
-                            lang === 'it'
+                          {context?.excerpt || (!transcriptReady
+                            ? (lang === 'it' ? 'Contesto parlato non ancora disponibile.' : 'Spoken context not loaded yet.')
+                            : lang === 'it'
                               ? 'Nessun parlato vicino a questo momento. L’immagine e il riferimento temporale restano disponibili.'
                               : 'No nearby speech for this moment. The image and timestamp remain available.'
                           )}

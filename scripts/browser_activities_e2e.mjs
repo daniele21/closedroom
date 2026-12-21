@@ -64,7 +64,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname.includes('/screenshots') || url.pathname.includes('/notes')) return json({ items: [] });
   if (url.pathname.endsWith('/cancel')) { cancelCount++; jobs = jobs.map((j) => url.pathname.includes(j.id) ? { ...j, status: 'cancelled', current_step: 'cancelled' } : j); return json({}); }
   if (url.pathname === '/v1/session') return json({ ok: true });
-  if (url.pathname === '/v1/projects' || url.pathname === '/v1/meetings') return json({ items: [] });
+  if (['/v1/projects', '/v1/project-summaries', '/v1/meetings', '/v1/meeting-summaries'].includes(url.pathname)) return json({ items: [] });
   if (url.pathname.startsWith('/brand/')) { res.writeHead(404); return res.end(); }
   return json({});
 });

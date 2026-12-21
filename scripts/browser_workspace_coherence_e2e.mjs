@@ -114,6 +114,9 @@ async function startSettingsFixture(port) {
     if (request.method === 'GET' && pathname === '/v1/session') {
       return sendJson(200, { ok: true });
     }
+    if (request.method === 'GET' && ['/v1/project-summaries','/v1/meeting-summaries'].includes(pathname)) {
+      return sendJson(200, {items: []});
+    }
     if (request.method === 'GET' && pathname === '/v1/settings') {
       return sendJson(200, settings);
     }

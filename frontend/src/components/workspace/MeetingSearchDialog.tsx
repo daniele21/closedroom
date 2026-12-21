@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, LoaderCircle, Search, X } from 'lucide-react';
 
 import type { Meeting } from '../../api/apiClient';
-import { searchMeetingArchive } from '../../api/meetingSearchApi';
+import { peekMeetingArchive, searchMeetingArchive, type MeetingArchiveSummary } from '../../api/meetingSearchApi';
 import { meetingTitle } from '../../utils/meetingInsights';
 import { Button } from '../ui/Button';
 import { Dialog, DialogBody, DialogContent, DialogHeader } from '../ui/Dialog';
@@ -57,17 +57,19 @@ export function MeetingArchiveExplorer({
 }: MeetingArchiveExplorerProps) {
   const [query, setQuery] = useState(() => sessionStorage.getItem(QUERY_STORAGE_KEY) || '');
   const [showArchived, setShowArchived] = useState(() => initialView ? initialView === 'archived' : sessionStorage.getItem(VIEW_STORAGE_KEY) === 'archived');
-  const [items, setItems] = useState<Meeting[]>([]);
-  const [total, setTotal] = useState(0);
+  const cached = !demoMeetings && open ? peekMeetingArchive(query, 1, PAGE_SIZE, showArchived) : undefined;
+  const [items, setItems] = useState<MeetingArchiveSummary[]>(() => cached?.items || []);
+  const [total, setTotal] = useState(() => cached?.total || 0);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(() => Boolean(cached?.has_more));
   const [loading, setLoading] = useState(false);
+  const [returnReady, setReturnReady] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const surface = fullPage ? 'library' : 'quick';
-  const { remember, cancelReturn, returnPage } = useMeetingListReturn(surface, items.map(item => item.id), open && !loading, Boolean(demoMeetings));
+  const { remember, cancelReturn, returnPage } = useMeetingListReturn(surface, items.map(item => item.id), open && !loading && returnReady, Boolean(demoMeetings));
   const restoreThrough = useRef(returnPage);
   const changeFilter = () => {
     // Typing or changing scope while pages reload must not steal focus back.
@@ -76,6 +78,8 @@ export function MeetingArchiveExplorer({
   };
   const generationRef = useRef(0);
   const previousQueryRef = useRef(query);
+  const previousRetryRef = useRef(retryKey);
+  const loadMoreController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (open && initialView) setShowArchived(initialView === 'archived');
@@ -90,10 +94,23 @@ export function MeetingArchiveExplorer({
   }, [open, showArchived]);
 
   useEffect(() => {
+    setReturnReady(false);
     if (!open) return;
     const generation = ++generationRef.current;
     const controller = new AbortController();
-    setLoading(true);
+    const force = previousRetryRef.current !== retryKey;
+    previousRetryRef.current = retryKey;
+    const cachedFirstPage = !demoMeetings && !force && restoreThrough.current === 1
+      ? peekMeetingArchive(query, 1, PAGE_SIZE, showArchived)
+      : undefined;
+    if (cachedFirstPage) {
+      setItems(cachedFirstPage.items);
+      setTotal(cachedFirstPage.total);
+      setPage(cachedFirstPage.page);
+      setHasMore(cachedFirstPage.has_more);
+    }
+    setLoading(!cachedFirstPage);
+    setLoadingMore(false);
     setError(null);
     setLoadMoreError(null);
     // Debounce only typing, never the first archive load or a view/filter switch.
@@ -120,10 +137,11 @@ export function MeetingArchiveExplorer({
           setTotal(filtered.length);
           setPage(restoredPage);
           setHasMore(filtered.length > restoredPage * PAGE_SIZE);
+          setReturnReady(true);
           return;
         }
 
-        let response = await searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived);
+        let response = await searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived, force);
         if (generation !== generationRef.current) return;
         // Replay only the previously opened pages, respecting cancellation and a shrinking archive.
         const restored = new Map(response.items.map(item => [item.id, item]));
@@ -143,6 +161,9 @@ export function MeetingArchiveExplorer({
         setTotal(response.total);
         setPage(response.page);
         setHasMore(response.has_more);
+        // A cached first page can render before restored pages are replayed.
+        // Only consume the focus anchor after this exact archive query completes.
+        setReturnReady(true);
       } catch (err) {
         if (controller.signal.aborted || generation !== generationRef.current) return;
         setItems([]);
@@ -155,8 +176,11 @@ export function MeetingArchiveExplorer({
     }, queryChanged ? 180 : 0);
 
     return () => {
+      ++generationRef.current;
       window.clearTimeout(timer);
       controller.abort();
+      loadMoreController.current?.abort();
+      loadMoreController.current = null;
     };
   }, [open, query, demoMeetings, lang, showArchived, retryKey]);
 
@@ -181,10 +205,13 @@ export function MeetingArchiveExplorer({
     }
 
     const generation = generationRef.current;
+    const controller = new AbortController();
+    loadMoreController.current?.abort();
+    loadMoreController.current = controller;
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
-      const response = await searchMeetingArchive(query, page + 1, PAGE_SIZE, undefined, showArchived);
+      const response = await searchMeetingArchive(query, page + 1, PAGE_SIZE, controller.signal, showArchived);
       if (generation !== generationRef.current) return;
       setItems((current) => {
         const known = new Set(current.map((meeting) => meeting.id));
@@ -194,10 +221,11 @@ export function MeetingArchiveExplorer({
       setPage(response.page);
       setHasMore(response.has_more);
     } catch (err) {
-      if (generation === generationRef.current) {
+      if (!controller.signal.aborted && generation === generationRef.current) {
         setLoadMoreError(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      if (loadMoreController.current === controller) loadMoreController.current = null;
       if (generation === generationRef.current) setLoadingMore(false);
     }
   };

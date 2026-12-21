@@ -18,6 +18,9 @@ import {
 import { I18nProvider, useTranslation } from './i18n/i18n';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ApiClient } from './api/apiClient';
+import { workspaceCache } from './api/queryCache';
+import { resetWorkspaceScope } from './api/workspaceInvalidation';
+import { prefetchProjectSummaries } from './features/projects/projectQueries';
 import { HEALTH_CHECK_INTERVAL_MS } from './api/config';
 import DashboardPage from './pages/DashboardPage';
 import MeetingsPage from './pages/MeetingsPage';
@@ -36,7 +39,8 @@ const TourOverlay = lazy(() => import('./features/tour/TourOverlay'));
 const TourRecordingMock = lazy(() => import('./features/tour/TourRecordingMock'));
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
 const TranscriptionPage = lazy(() => import('./pages/TranscriptionPage'));
-const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const loadProjectsPage = () => import('./pages/ProjectsPage');
+const ProjectsPage = lazy(loadProjectsPage);
 const AnalysisPage = lazy(() => import('./pages/AnalysisPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const RecordingOverlayPage = lazy(() => import('./pages/RecordingOverlayPage'));
@@ -84,11 +88,61 @@ function MainApp() {
   });
   const isDemoActive = demoMode || Boolean(tourStep);
   const activities = useActivities(!isDemoActive && activePage !== 'overlay');
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverRequest = useRef<AbortController | null>(null);
+  const prefetchBlocked = isDemoActive || !serverOnline || activities.loading || activities.stale
+    || activities.activeCount > 0 || activities.active_count > 0 || activities.capture_blocked
+    || activePage === 'recording' || activePage === 'overlay';
+
+  const cancelProjectIntent = () => {
+    if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    hoverRequest.current?.abort();
+    hoverRequest.current = null;
+  };
+
+  const startProjectIntent = () => {
+    if (prefetchBlocked || document.hidden || activePage === 'projects') return;
+    cancelProjectIntent();
+    const controller = new AbortController();
+    hoverRequest.current = controller;
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      void loadProjectsPage().catch(() => undefined);
+      void prefetchProjectSummaries(controller.signal);
+    }, 180);
+  };
+
+  // Speculation yields to recording and AI work; explicit navigation still loads.
+  useEffect(() => {
+    const update = () => {
+      const blocked = prefetchBlocked || document.hidden;
+      workspaceCache.setPrefetchBlocked(blocked);
+      if (blocked) cancelProjectIntent();
+    };
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      cancelProjectIntent();
+    };
+  }, [prefetchBlocked]);
+
+  useEffect(() => {
+    if (prefetchBlocked || (activePage !== 'home' && activePage !== 'meetings')) return;
+    const controller = new AbortController();
+    // Wait until the first visible view has had time to paint.
+    const timer = setTimeout(() => {
+      if (!document.hidden) void prefetchProjectSummaries(controller.signal);
+    }, 650);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [prefetchBlocked, activePage]);
 
   const navigateTo = (page: string, detail: string | null = null, fromSearch = false) => {
     const { route } = resolveWorkspaceRoute(page, detail);
     const target = detail ? `#${route}/${detail}` : `#${route}`;
     if (window.location.hash === target) return;
+    if (route === 'projects' && !prefetchBlocked && !document.hidden) void prefetchProjectSummaries();
     const history = window.history;
     if (fromSearch) history.replaceState({ ...history.state, reopenSearch: true }, '');
     const returning = (activePage === 'meeting' || activePage === 'recording' || (activePage === 'analysis' && routeDetail?.startsWith('run/'))) && route === meetingOriginRef.current && !detail;
@@ -118,6 +172,7 @@ function MainApp() {
   const activateDemo = async () => {
     try {
       await ApiClient.populateMockData(lang);
+      resetWorkspaceScope();
       // A demo reload may remember a list destination, never a private detail or capture token.
       sessionStorage.setItem('demoReturnPage', nextOrigin(activePage, meetingOriginRef.current));
       setDemoMode(true);
@@ -133,6 +188,7 @@ function MainApp() {
   const exitDemo = async () => {
     try {
       await ApiClient.clearMockData();
+      resetWorkspaceScope();
       setDemoMode(false);
       localStorage.setItem('demoMode', 'false');
       showToast(t('common.exitDemoSuccess'), 'info');
@@ -176,6 +232,8 @@ function MainApp() {
   }, []);
 
   const startTour = () => {
+    resetWorkspaceScope();
+    workspaceCache.setPrefetchBlocked(true);
     setTourReturnHash(window.location.hash || '#home');
     const firstStep = TOUR_STEPS[0];
     setTourStep(firstStep.id);
@@ -199,6 +257,7 @@ function MainApp() {
   };
 
   const closeTour = () => {
+    resetWorkspaceScope();
     const returnHash = tourReturnHash;
     setTourStep(null);
     setTourReturnHash('');
@@ -445,6 +504,10 @@ function MainApp() {
                 type="button"
                 data-tour={`nav-${item.id}`}
                 onClick={() => navigateTo(item.id === 'home' ? 'meetings' : item.id)}
+                onPointerEnter={item.id === 'projects' ? startProjectIntent : undefined}
+                onPointerLeave={item.id === 'projects' ? cancelProjectIntent : undefined}
+                onFocus={item.id === 'projects' ? startProjectIntent : undefined}
+                onBlur={item.id === 'projects' ? cancelProjectIntent : undefined}
                 className={`workspace-nav-item ${item.active ? 'is-active' : ''}`}
                 aria-current={item.active ? 'page' : undefined}
               >

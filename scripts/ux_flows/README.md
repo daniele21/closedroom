@@ -8,7 +8,7 @@ export UXBUILD="$(mktemp -d)"
 python3 scripts/ux_flows/run_all.py
 ```
 
-Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29 plus the responsive matrix (30). A failed assertion stops its module and fails the aggregate run.
+Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35). A failed assertion stops its module and fails the aggregate run.
 
 The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use a real meeting catalog. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
 
@@ -32,13 +32,23 @@ Axe lists incomplete checks for manual review and fails on serious or critical f
 
 ## Comparing two builds
 
-Build the baseline from the chosen base revision in a separate worktree with its locked dependencies. Keep the same Node, Chromium and host. Set `BASEBUILD` to its absolute Vite output path and `UXBUILD` to the candidate output. Run without other tests competing for resources.
+Build the baseline from the chosen base revision in a verified separate build directory from its locked dependencies. Keep the same Node, Chromium and host. Set `BASEBUILD` to its absolute Vite output path and `UXBUILD` to the candidate output. Run without other tests competing for resources.
 
 ```sh
 python3 scripts/ux_flows/benchmark.py --baseline "$BASEBUILD" --repeats 8 --output "$TOOLS/samples.json"
 ```
 
 One discarded warm-up per build and scenario precedes alternating paired runs. Each sample has an isolated browser context and synthetic service. Ready time starts at navigation and ends one animation frame after the target is visible. The transcript sample includes switching to the tab and rendering the first screenshot marker. The recording sample measures setup, then waits for the busy model fixture to yield before sampling 60 frame intervals during synthetic recording. API counts include polling and exclude test control requests. Heap is Chromium JavaScript heap after forced garbage collection. It excludes process RSS, audio buffers and local model memory. The marker benchmark times just placement, including ordering, after checking tie breaks and overlaps against exhaustive search.
+
+## Project loading, transfer size and retained heap
+
+```sh
+python3 scripts/ux_flows/project_loading.py
+python3 scripts/ux_flows/project_benchmark.py --baseline "$BASEBUILD" --repeats 5 --cycles 100 --output "$TOOLS/project-samples.json"
+python3 scripts/ux_flows/project_latency.py --baseline "$BASEBUILD" --repeats 6 --output "$TOOLS/project-latency.json"
+```
+
+The synthetic loopback HTTP service publishes the same 10 projects, 100 recordings, and 100,000 distinct transcript segments through the legacy and compact read contracts. The fixture serializes responses in advance. The benchmark measures cold click-to-first-project-row, first switch to another project, and the immediate return to a previously visited project without artificial hover prefetch. JSON body bytes count only catalog reads (including the initial dashboard); HTTP overhead, server SQLite time and network compression are excluded. The archive probe opens the first page, loads the next page, and searches for the final meeting, recording separate latency and bytes. Post-GC JS heap is captured at ready state and during 100 navigation cycles: visit each project and return to Today every tenth cycle. Samples use one Chromium context per build and rotate build order. This isolates frontend behavior, not native Mac memory or backend query latency. An optional `--previous` establishes a third point of comparison. The `project_latency.py` cross-check uses Chromium’s animation-frame clock, excluding driver polling overhead, to measure when the actual sidebar button and timeline row appear. It separates early cold navigation from a 1.1-second hover/idle dwell and records whether project summaries were fetched before the click.
 
 ## Startup and retained memory
 

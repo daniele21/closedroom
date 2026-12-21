@@ -44,6 +44,8 @@ from local_asr_server.routers import (
     system,
     visual_jobs,
     workspace,
+    project_reads,
+    meeting_reads,
 )
 
 PUBLIC_AUTH_PATHS = {
@@ -264,6 +266,8 @@ def create_app(
     app.include_router(system.router)
     app.include_router(visual_jobs.router)
     app.include_router(workspace.router)
+    app.include_router(project_reads.router)
+    app.include_router(meeting_reads.router)
 
     # Mount root static files at the end so it doesn't override API routes
     app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="root_static")

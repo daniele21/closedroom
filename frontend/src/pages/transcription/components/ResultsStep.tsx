@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { ApiClient, RecordingVisualFrame, Transcription } from '../../../api/apiClient';
+import { useProjectSummaries } from '../../../features/projects/projectQueries';
 import { useTranslation } from '../../../i18n/i18n';
 import { formatTime } from '../../../utils/formatters';
 import { countTranscriptWords, getTranscriptionAsrMetadata } from '../../../utils/transcriptionMetadata';
@@ -44,7 +45,10 @@ export default function ResultsStep({
   const [isSplitting, setIsSplitting] = useState(false);
   const [projectName, setProjectName] = useState<string>('');
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
-  const [projectsList, setProjectsList] = useState<string[]>([]);
+  // Project suggestions are needed only when assigning this result.
+  const { data: projectSummaries } = useProjectSummaries(isProjectModalOpen);
+  const projectsList = useMemo(() => (projectSummaries ?? [])
+    .filter(project => !project.is_unassigned).map(project => project.name), [projectSummaries]);
   const [recordingTitles, setRecordingTitles] = useState<Map<string, string>>(new Map());
   const [visualFrames, setVisualFrames] = useState<RecordingVisualFrame[]>([]);
   const [diarizationProvider, setDiarizationProvider] = useState<'local' | 'speechmatics'>('local');
@@ -60,47 +64,34 @@ export default function ResultsStep({
   const [isDiarizationOpen, setIsDiarizationOpen] = useState(false);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
-  const loadProjectInfo = async () => {
-    try {
-      const projsData = await ApiClient.listProjects();
-      const list = (projsData.items || [])
-        .filter((p) => !p.is_unassigned)
-        .map((p) => p.name);
-      setProjectsList(list);
-
-      if (transcriptionResult.recording_id) {
-        const rec = await ApiClient.getRecording(transcriptionResult.recording_id);
-        setProjectName(rec.project_name || '');
-      } else if (transcriptionResult.merged_sources && transcriptionResult.merged_sources.length > 0) {
-        const firstRecSource = transcriptionResult.merged_sources.find(src => src.recording_id);
-        if (firstRecSource?.recording_id) {
-          const rec = await ApiClient.getRecording(firstRecSource.recording_id);
-          setProjectName(rec.project_name || '');
-        }
-
-        const titlesMap = new Map<string, string>();
-        await Promise.all(
-          transcriptionResult.merged_sources.map(async (src) => {
-            if (src.recording_id) {
-              try {
-                const rec = await ApiClient.getRecording(src.recording_id);
-                titlesMap.set(src.recording_id, rec.title);
-              } catch (err) {
-                console.error(`Error loading recording ${src.recording_id}:`, err);
-              }
-            }
-          })
-        );
-        setRecordingTitles(titlesMap);
-      }
-    } catch (err) {
-      console.error('Error loading project info:', err);
-    }
-  };
-
+  // Read only the recordings attached to the active result. Deduplicate
+  // merged sources and ignore asynchronous results from a previous selection.
+  const sourceIdsKey = JSON.stringify(recordingId
+    ? [recordingId]
+    : [...new Set((transcriptionResult.merged_sources ?? []).flatMap(source => source.recording_id ? [source.recording_id] : []))]);
+  const assignmentVersion = useRef(0);
   useEffect(() => {
-    loadProjectInfo();
-  }, [transcriptionResult]);
+    const controller = new AbortController();
+    const version = assignmentVersion.current;
+    setProjectName('');
+    setRecordingTitles(new Map());
+    const ids: string[] = JSON.parse(sourceIdsKey);
+    void Promise.all(ids.map(async id => {
+      try {
+        return await ApiClient.getRecording(id, controller.signal);
+      } catch {
+        // Recording metadata is optional when displaying a transcript.
+        return null;
+      }
+    })).then(recordings => {
+      if (controller.signal.aborted) return;
+      if (assignmentVersion.current === version) setProjectName(recordings[0]?.project_name || '');
+      if (!recordingId) {
+        setRecordingTitles(new Map(recordings.flatMap(recording => recording ? [[recording.id, recording.title] as const] : [])));
+      }
+    });
+    return () => controller.abort();
+  }, [recordingId, sourceIdsKey]);
 
   useEffect(() => {
     if (!recordingId) {
@@ -199,6 +190,7 @@ export default function ResultsStep({
           .map(src => ApiClient.updateRecording(src.recording_id!, { project_name: newProjName }));
         await Promise.all(updatePromises);
       }
+      assignmentVersion.current += 1;
       setProjectName(newProjName);
       showToast(t('transcription.projectUpdateSuccess') || 'Progetto aggiornato!', 'success');
       setIsProjectModalOpen(false);

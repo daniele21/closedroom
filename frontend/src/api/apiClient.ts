@@ -1,3 +1,5 @@
+import { invalidateTranscript, observeWorkspaceJob, observeWorkspaceJobs, onWorkspaceMutation } from "./workspaceInvalidation";
+
 export interface HealthResponse {
   ok: boolean;
   server: string;
@@ -346,6 +348,13 @@ export interface ProjectItem {
   transcription: any;
   analysis: any;
   analysis_runs?: AnalysisRun[];
+}
+
+export interface ProjectSummary {
+  name: string;
+  is_unassigned: boolean;
+  meeting_count: number;
+  latest_meeting_at: string | null;
 }
 
 export interface Project {
@@ -777,6 +786,9 @@ async function ensureSession(): Promise<void> {
       if (!response.ok) {
         throw new Error(`Session bootstrap failed: HTTP ${response.status}`);
       }
+    }).catch(error => {
+      sessionPromise = null;
+      throw error;
     });
   }
   return sessionPromise;
@@ -793,9 +805,13 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
     await ensureSession();
   }
   const response = await fetch(url, { ...options, credentials: options.credentials ?? 'same-origin' });
-  if (response.ok) return response;
+  if (response.ok) {
+    onWorkspaceMutation(url, (options.method || "GET").toUpperCase());
+    return response;
+  }
   if (response.status === 401 && !isPublicRequest(url) && !retrying) {
     sessionPromise = null;
+    // Session renewal on the same local origin is not a workspace switch.
     await ensureSession();
     return request(url, options, true);
   }
@@ -884,12 +900,24 @@ export const ApiClient = {
     return (await request('/v1/recordings')).json();
   },
 
-  async getRecording(recordingId: string): Promise<Recording> {
-    return (await request(`/v1/recordings/${recordingId}`)).json();
+  async getRecording(recordingId: string, signal?: AbortSignal): Promise<Recording> {
+    return (await request(`/v1/recordings/${recordingId}`, { signal })).json();
   },
 
   async listProjects(): Promise<{ items: Project[] }> {
     return (await request('/v1/projects')).json();
+  },
+
+  async listProjectSummaries(signal?: AbortSignal): Promise<{ items: ProjectSummary[] }> {
+    return (await request('/v1/project-summaries', { signal })).json();
+  },
+
+  async getProjectOverview(name: string, signal?: AbortSignal): Promise<{ project: Project }> {
+    return (await request(`/v1/project-overview?name=${encodeURIComponent(name)}`, { signal })).json();
+  },
+
+  async listMeetingSummaries(limit = 50, signal?: AbortSignal): Promise<{ items: Meeting[] }> {
+    return (await request(`/v1/meeting-summaries?limit=${limit}`, { signal })).json();
   },
 
   async recordingAudio(recordingId: string): Promise<Blob> {
@@ -900,12 +928,12 @@ export const ApiClient = {
     return (await request(`/v1/recordings/${recordingId}/project`)).json();
   },
 
-  async recordingIntelligence(recordingId: string): Promise<AudioIntelligence> {
-    return (await request(`/v1/recordings/${recordingId}/intelligence`)).json();
+  async recordingIntelligence(recordingId: string, signal?: AbortSignal): Promise<AudioIntelligence> {
+    return (await request(`/v1/recordings/${recordingId}/intelligence`, { signal })).json();
   },
 
-  async transcriptionSourceData(limit = 100): Promise<TranscriptionSourceData> {
-    return (await request(`/v1/transcription/source-data?limit=${limit}`)).json();
+  async transcriptionSourceData(limit = 100, includeRecordings = true, signal?: AbortSignal): Promise<TranscriptionSourceData> {
+    return (await request(`/v1/transcription/source-data?limit=${limit}&compact=true&include_recordings=${includeRecordings}`, { signal })).json();
   },
 
   async asrProviders(): Promise<any> {
@@ -1142,11 +1170,15 @@ export const ApiClient = {
   },
 
   async listActivities(signal?: AbortSignal): Promise<ActivitySnapshot> {
-    return (await request('/v1/activities', { signal })).json();
+    const snapshot: ActivitySnapshot = await (await request('/v1/activities', { signal })).json();
+    observeWorkspaceJobs(snapshot.items || []);
+    return snapshot;
   },
 
   async getJob(jobId: string): Promise<TranscriptionJob> {
-    return (await request(`/v1/jobs/${jobId}`)).json();
+    const job: TranscriptionJob = await (await request(`/v1/jobs/${jobId}`)).json();
+    observeWorkspaceJob(job);
+    return job;
   },
 
   async cancelJob(jobId: string): Promise<TranscriptionJob> {
@@ -1286,12 +1318,12 @@ export const ApiClient = {
     await request(`/v1/meetings/${encodeURIComponent(recordingId)}`, { method: 'DELETE' });
   },
 
-  async getMeeting(recordingId: string): Promise<Meeting> {
-    return (await request(`/v1/meetings/${recordingId}`)).json();
+  async getMeeting(recordingId: string, signal?: AbortSignal): Promise<Meeting> {
+    return (await request(`/v1/meetings/${recordingId}`, { signal })).json();
   },
 
-  async getMeetingDiagnostics(recordingId: string): Promise<MeetingDiagnostics> {
-    return (await request(`/v1/meetings/${recordingId}/diagnostics`)).json();
+  async getMeetingDiagnostics(recordingId: string, signal?: AbortSignal): Promise<MeetingDiagnostics> {
+    return (await request(`/v1/meetings/${recordingId}/diagnostics`, { signal })).json();
   },
 
   async selectDirectory(): Promise<{ path: string | null; error?: string }> {
@@ -1306,8 +1338,8 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions?page=${page}&limit=${limit}`)).json();
   },
 
-  async getTranscription(id: string): Promise<Transcription> {
-    return (await request(`/v1/transcriptions/${id}`)).json();
+  async getTranscription(id: string, signal?: AbortSignal): Promise<Transcription> {
+    return (await request(`/v1/transcriptions/${id}`, { signal })).json();
   },
 
   async deleteTranscription(id: string): Promise<{ ok: boolean }> {
@@ -1326,20 +1358,20 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions/${id}/split`, { method: 'POST' })).json();
   },
 
-  async recordingVisualFrames(recordingId: string): Promise<{ items: RecordingVisualFrame[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/visual-frames`)).json();
+  async recordingVisualFrames(recordingId: string, signal?: AbortSignal, countOnly = false): Promise<{ items: RecordingVisualFrame[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/visual-frames${countOnly ? "?count_only=true" : ""}`, { signal })).json();
   },
 
   async captureDisplays(): Promise<{ displays: CaptureDisplay[]; reason?: string | null }> {
     return (await request('/v1/capture/displays')).json();
   },
 
-  async recordingScreenshots(recordingId: string): Promise<{ items: RecordingScreenshot[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/screenshots`)).json();
+  async recordingScreenshots(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingScreenshot[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/screenshots`, { signal })).json();
   },
 
-  async recordingNotes(recordingId: string): Promise<{ items: RecordingNote[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/notes`)).json();
+  async recordingNotes(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingNote[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/notes`, { signal })).json();
   },
 
   async recordingNoteAnchor(recordingId: string): Promise<{
@@ -1409,9 +1441,11 @@ export const ApiClient = {
     transcription?: Transcription;
     revision_id?: string;
   }> {
-    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/auto-link`, {
+    const result = await (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/auto-link`, {
       method: 'POST',
     })).json();
+    if (result.status === 'linked') invalidateTranscript(id);
+    return result;
   },
 
   async getSpeakerReview(id: string): Promise<SpeakerReviewInfo> {

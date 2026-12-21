@@ -103,7 +103,7 @@ class FrontendCallScreenshotEvidenceContractTests(unittest.TestCase):
 
     def test_meeting_and_structured_notes_share_the_same_screenshot_assets(self) -> None:
         self.assertIn("useMeetingAccessories", self.meeting)
-        self.assertIn("useMeetingItemList<RecordingScreenshot>(recordingId, demoMode, ApiClient.recordingScreenshots)", self.meeting_accessories)
+        self.assertIn("useMeetingItemList<RecordingScreenshot>(recordingId, demoMode, 'screenshots', ApiClient.recordingScreenshots)", self.meeting_accessories)
         self.assertIn("screenshots,", self.meeting)
         self.assertGreaterEqual(self.meeting.count("screenshots={screenshots}"), 2)
         self.assertIn("onOpenScreenshot={openKeyMoment}", self.meeting)

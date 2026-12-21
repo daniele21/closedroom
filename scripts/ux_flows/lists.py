@@ -63,7 +63,7 @@ def library(page, archive=False):
             key = url.path.split("/")[-2]
             restored.add(key)
             return route.fulfill(json=detail(key)["recording"])
-        if url.path != "/v1/meetings":
+        if url.path not in {"/v1/meetings", "/v1/meeting-summaries"}:
             return route.fulfill(json=detail(url.path.split("/")[-1]))
         number = int(query.get("page", ["1"])[0])
         limit = int(query.get("limit", ["25"])[0])
@@ -72,6 +72,7 @@ def library(page, archive=False):
                                 page=number, limit=limit, has_more=number*limit < len(items)))
 
     page.route("**/v1/meetings*", serve)
+    page.route("**/v1/meeting-summaries*", serve)
     page.route("**/v1/meetings/**", serve)
     if archive:
         page.locator('[data-archived-meetings=true]').click()
@@ -119,7 +120,19 @@ def reassign(page):
     def serve(route):
         items = [group(destination, ["Other", *moved]), group(source, [
             key for key in (data["id"], "Next") if key not in moved])]
-        route.fulfill(json=dict(items=[project for project in items if project["items"]]))
+        items = [project for project in items if project["items"]]
+        path = urlsplit(route.request.url)
+        if path.path.endswith("/project-summaries"):
+            return route.fulfill(json={"items": [
+                {"name": project["name"], "is_unassigned": project["is_unassigned"],
+                 "meeting_count": len(project["items"]),
+                 "latest_meeting_at": project["items"][0]["recording"]["created_at"]}
+                for project in items]})
+        if path.path.endswith("/project-overview"):
+            name = parse_qs(path.query)["name"][0]
+            project = next((project for project in items if project["name"] == name), None)
+            return route.fulfill(json={"project": project}, status=200 if project else 404)
+        return route.fulfill(json=dict(items=items))
 
     def save(route):
         assert route.request.method == "PATCH"
@@ -129,6 +142,8 @@ def reassign(page):
         route.fulfill(json=dict(data["recording"], id=key, project_name=destination))
 
     page.route("**/v1/projects", serve)
+    page.route("**/v1/project-summaries", serve)
+    page.route("**/v1/project-overview?*", serve)
     page.route("**/v1/recordings/*", save)
     page.locator('[data-tour=nav-projects]').click()
     sidebar = page.locator('[data-tour=project-sidebar]')

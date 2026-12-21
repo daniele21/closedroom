@@ -24,6 +24,7 @@ import {
   Target,
 } from 'lucide-react';
 import { ApiClient, Meeting } from '../api/apiClient';
+import { workspaceCache } from '../api/queryCache';
 import { useDemoData } from '../features/demo/useDemoData';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -58,6 +59,9 @@ import { useTranslation } from '../i18n/i18n';
 import { cn } from '../utils/cn';
 import { useToast } from '../context/ToastContext';
 import { recordingTranscriptionRoute } from '../utils/transcriptionRoute';
+
+const DASHBOARD_MEETINGS_KEY = 'meetings:summary:120';
+const loadDashboardMeetings = (signal: AbortSignal) => ApiClient.listMeetingSummaries(120, signal);
 
 // Keep only the selected dates in this window. A reload starts at Today.
 let lastDashboardRange: TimeRangeState = { mode: 'today' };
@@ -150,8 +154,9 @@ export default function DashboardPage({
   const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [loading, setLoading] = useState(() => !demoMode && workspaceCache.peek(DASHBOARD_MEETINGS_KEY) === undefined);
+  const [meetings, setMeetings] = useState<Meeting[]>(() => demo ? demo.getDemoMeetings(lang) : workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY)?.items || []);
+  const refreshMeetings = useRef<() => Promise<void>>(async () => undefined);
   const [timeRange, setTimeRange] = useState<TimeRangeState>(() => demoMode ? { mode: 'today' } : lastDashboardRange);
   useEffect(() => {
     if (!demoMode) lastDashboardRange = timeRange;
@@ -231,21 +236,62 @@ export default function DashboardPage({
     window.requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
-  const load = async () => {
-    try {
-      setLoading(true);
-      if (demo) { setMeetings(demo.getDemoMeetings(lang)); return; }
-      const data = await ApiClient.listMeetings(120);
-      setMeetings(data.items || []);
-    } catch (error) {
-      console.error('Failed to load meetings:', error);
-      setMeetings([]);
-    } finally {
+  useEffect(() => {
+    if (demo) {
+      setMeetings(demo.getDemoMeetings(lang));
       setLoading(false);
+      return;
     }
-  };
-
-  useEffect(() => { load(); }, [demoMode, lang]);
+    let mounted = true;
+    let generation = 0;
+    let controller: AbortController | null = null;
+    const load = async (force = false) => {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      const current = ++generation;
+      const cached = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+      setLoading(!cached && !force);
+      if (cached) setMeetings(cached.items || []);
+      else if (!force) setMeetings([]);
+      try {
+        const data = await workspaceCache.read(DASHBOARD_MEETINGS_KEY, loadDashboardMeetings, { signal: request.signal, force });
+        if (mounted && generation === current) setMeetings(data.items || []);
+      } catch (error) {
+        if (!request.signal.aborted && mounted && generation === current) {
+          console.error('Failed to load meetings:', error);
+          const previous = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+          setMeetings(previous?.items || []);
+        }
+      } finally {
+        if (mounted && generation === current) setLoading(false);
+      }
+    };
+    refreshMeetings.current = () => load(true);
+    const unsubscribe = workspaceCache.subscribe(DASHBOARD_MEETINGS_KEY, event => {
+      if (!mounted) return;
+      if (event === 'invalidated') {
+        void load();
+        return;
+      }
+      if (event === 'removed') {
+        ++generation;
+        controller?.abort();
+        setMeetings([]);
+        setLoading(false);
+        return;
+      }
+      const current = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+      if (mounted && current) setMeetings(current.items || []);
+    });
+    void load();
+    return () => {
+      mounted = false;
+      controller?.abort();
+      unsubscribe();
+      refreshMeetings.current = async () => undefined;
+    };
+  }, [demo, lang]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -308,11 +354,9 @@ export default function DashboardPage({
       await ApiClient.updateRecording(meeting.recording.id, { title });
       showToast(t('transcription.titleSaveSuccess') || 'Title updated successfully', 'success');
 
-      const data = await ApiClient.listMeetings(120);
-      setMeetings(data.items || []);
     } catch (err: any) {
       showToast(t('transcription.titleSaveError', { error: err.message }) || 'Error updating title', 'error');
-      load();
+      await refreshMeetings.current();
     }
   };
 

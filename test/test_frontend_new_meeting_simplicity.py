@@ -53,8 +53,8 @@ class NewMeetingSimplicityContractTests(unittest.TestCase):
     def test_optional_project_suggestions_do_not_gate_capture_readiness(self) -> None:
         self.assertIn("const readyToRecord = settingsLoaded && micReady && computerReady && storageReady;", self.source)
         self.assertIn("void ApiClient.getSettings().then(", self.source)
-        self.assertIn("void ApiClient.listProjects().then(", self.source)
-        self.assertNotIn("const projects = await ApiClient.listProjects();", self.source)
+        self.assertIn("useProjectSummaries(!recordingFlowLocked)", self.source)
+        self.assertNotIn("ApiClient.listProjects()", self.source)
         self.assertIn("setSettingsLoaded(true);", self.source)
         self.assertIn("Suggestions are optional.", self.source)
 

@@ -49,7 +49,7 @@ class MeetingLifecycleFrontendContracts(unittest.TestCase):
         self.assertIn("meeting.recording.archived_at &&", detail)
         self.assertIn('data-archived-meetings="true"', library)
         self.assertIn("setShowArchived(true)", library)
-        self.assertIn("searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived)", library)
+        self.assertIn("searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived, force)", library)
         self.assertIn("if (archived) params.set('archived', 'true')", search_api)
         self.assertIn("async archiveMeeting(recordingId: string)", client)
         self.assertIn("async restoreMeeting(recordingId: string)", client)
