@@ -557,6 +557,12 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 const backendPort = await freePort();

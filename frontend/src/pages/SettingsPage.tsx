@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bug, ChevronDown, PanelTop, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { AccessibilityStatus, ApiClient, MenuBarStatus, Settings } from '../api/apiClient';
 import {
@@ -61,7 +61,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saveAction, setSaveAction] = useState<'stay' | 'return' | null>(null);
+  const saving = saveAction !== null;
+  const submitting = useRef(false);
 
   const [recordingsDir, setRecordingsDir] = useState('');
   const [transcriptionsDir, setTranscriptionsDir] = useState('');
@@ -324,9 +326,14 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
     }
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSaving(true);
+    if (submitting.current) return;
+    const form = event.currentTarget;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const returnAfterSave = submitter?.hasAttribute('data-save-return') === true;
+    submitting.current = true;
+    setSaveAction(returnAfterSave ? 'return' : 'stay');
     try {
       const payload: Partial<Settings> = {
         transcriptions_dir: transcriptionsDir.trim(),
@@ -384,12 +391,16 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           showToast(lang === 'it' ? 'Notifiche non disponibili: puoi registrare dalla menu bar.' : 'Notifications unavailable: recording remains available from the menu bar.', 'warning');
         });
       }
+      // A late response must not navigate away from another workspace page.
+      if (!form.isConnected) return;
       showToast(t('settings.successSave'), 'success');
-      await loadSettings();
+      if (returnAfterSave) onReturn();
+      else await loadSettings();
     } catch (err: any) {
       showToast(err.message || (lang === 'it' ? 'Errore nel salvataggio delle impostazioni' : 'Failed to save settings'), 'error');
     } finally {
-      setSaving(false);
+      submitting.current = false;
+      setSaveAction(null);
     }
   };
 
@@ -441,8 +452,8 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         <h2 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h2>
         <p className="mt-1 text-sm text-text-secondary">
           {lang === 'it'
-            ? 'Vai a una sezione. Per applicare le modifiche usa il pulsante in fondo alla pagina.'
-            : 'Jump to a section. Use the button at the bottom of the page to apply changes.'}
+            ? 'Vai a una sezione. Per applicare le modifiche salva in fondo alla pagina.'
+            : 'Jump to a section. Save changes at the bottom of the page.'}
         </p>
         <nav
           aria-label={lang === 'it' ? 'Sezioni delle impostazioni' : 'Settings sections'}
@@ -1146,9 +1157,14 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           </Card>
         )}
 
-        <div className="flex justify-end">
-          <Button type="submit" size="lg" isLoading={saving} className="w-full sm:w-auto">
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button type="submit" variant="secondary" size="lg" disabled={saving}
+            isLoading={saveAction === 'stay'} className="w-full sm:w-auto">
             {t('settings.btnSave')}
+          </Button>
+          <Button type="submit" data-save-return size="lg" disabled={saving}
+            isLoading={saveAction === 'return'} className="w-full sm:w-auto">
+            {lang === 'it' ? 'Salva e torna' : 'Save and return'}
           </Button>
         </div>
       </form>

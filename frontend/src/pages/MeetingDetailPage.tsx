@@ -1,3 +1,5 @@
+import { useMeetingPlayback } from '../hooks/useMeetingPlayback';
+import type { TranscriptJump } from '../components/transcription/useTranscriptJump';
 import { ACTIVE_JOB_STATUSES } from '../utils/jobs';
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useState, useRef } from 'react';
 import {
@@ -231,12 +233,11 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [audioIntelligenceOpen, setAudioIntelligenceOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [showAudioPlayer, setShowAudioPlayer] = useState(false);
+  const playback = useMeetingPlayback(recordingId);
+  const { audioRef, open: showAudioPlayer, playbackRate, setPlaybackRate, currentTime } = playback;
   const [activeTab, setActiveTab] = useState<MeetingTab>('transcript');
   const tabOwnerRef = useRef<{ recordingId: string | null; demoMode: boolean } | null>(null);
-  const [playbackRate, setPlaybackRate] = useState(1);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null);
+  const [transcriptJump, setTranscriptJump] = useState<TranscriptJump | null>(null);
   const [turnCorrectionUndo, setTurnCorrectionUndo] = useState<{
     meetingId: string; transcriptionId: string; revisionId: string;
   } | null>(null);
@@ -271,7 +272,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   } = useMeetingAccessories({ recordingId, demoMode, lang });
   // The optional audio disclosure belongs to the selected Meeting, never its predecessor.
   useEffect(() => { setAudioIntelligenceOpen(false); }, [recordingId]);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const analysisMenuRef = useRef<HTMLDivElement | null>(null);
   const analysisMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -288,14 +289,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setSelectedScreenshotKey({ meetingId: recordingId, id: shot.screenshot_id });
   };
 
-  const handleTimestampClick = (time: number) => {
-    setShowAudioPlayer(true);
-    setTimeout(() => {
-      if (audioRef.current) {
-        audioRef.current.currentTime = time;
-        audioRef.current.play().catch(() => {});
-      }
-    }, 100);
+  const handleTimestampClick = (time: number, noteId?: string) => {
+    if (noteId && meeting?.transcription?.segments?.length) {
+      selectTab('transcript');
+      setTranscriptJump({ time, noteId });
+    }
+    playback.seek(time);
   };
   // One canonical server owner for scoped reattribution, fingerprints and undo.
   const handleReassignTurn = async (segment: TranscriptionSegment, target: string | null) => {
@@ -612,6 +611,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         ? advancedReturn.tab
         : null;
       advancedReturn = null;
+      setTranscriptJump(null);
       userSelectedTabRef.current = previousTab !== null;
       setActiveTab(previousTab ?? 'transcript');
     }
@@ -951,6 +951,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const focusTab = (tab: MeetingTab) => {
     userSelectedTabRef.current = true;
+    setTranscriptJump(null);
     setActiveTab(tab);
     window.requestAnimationFrame(() => {
       document.getElementById(`meeting-tab-${tab}`)?.focus();
@@ -959,6 +960,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const selectTab = (tab: MeetingTab) => {
     userSelectedTabRef.current = true;
+    setTranscriptJump(null);
     setActiveTab(tab);
   };
 
@@ -1182,7 +1184,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setShowAudioPlayer((prev) => !prev)}
+              onClick={playback.toggle}
               className={cn('h-8 px-2.5', showAudioPlayer && 'bg-bg-hover text-text-primary')}
               aria-expanded={showAudioPlayer}
               aria-controls="meeting-audio-player"
@@ -1224,7 +1226,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               </select>
               <button
                 type="button"
-                onClick={() => setShowAudioPlayer(false)}
+                onClick={playback.close}
                 className="text-[10px] text-text-muted hover:text-text-primary transition-colors font-semibold cursor-pointer"
               >
                 {lang === 'it' ? 'Nascondi' : 'Hide'}
@@ -1235,11 +1237,19 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               controls
               src={`/v1/recordings/${meeting.id}/audio`}
               className="h-9 w-full"
-              autoPlay
-              onLoadedMetadata={(event) => { event.currentTarget.playbackRate = playbackRate; }}
+              key={meeting.id}
+              preload="auto"
+              onLoadedMetadata={(event) => playback.onMetadata(event.currentTarget)}
+              onError={playback.onError}
+              onPlaying={playback.onPlaying}
               onRateChange={(event) => setPlaybackRate(event.currentTarget.playbackRate)}
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              onTimeUpdate={(e) => playback.onTimeUpdate(e.currentTarget.currentTime)}
             />
+            {playback.unavailable && (
+              <p role="status" className="mt-2 text-sm text-text-secondary">
+                {lang === 'it' ? 'Riproduzione non avviata. Riprova dai controlli audio.' : 'Playback could not start. Try the audio controls.'}
+              </p>
+            )}
           </div>
         )}
       </section>
@@ -1616,7 +1626,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       onReassignTurn={demoMode ? undefined : handleReassignTurn}
                       onRefreshTranscript={load}
                       turnOverrides={(meeting.transcription.stats?.speaker_review as { segment_assignments?: Record<string, string> } | undefined)?.segment_assignments || {}}
-                      jumpToTime={transcriptJumpTime}
+                      jumpToTime={transcriptJump}
                       onTimestampClick={handleTimestampClick}
                       currentTime={currentTime}
                       screenshots={screenshots}
@@ -1850,7 +1860,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                             onReassignTurn={demoMode ? undefined : handleReassignTurn}
                             onRefreshTranscript={load}
                             turnOverrides={(meeting.transcription.stats?.speaker_review as { segment_assignments?: Record<string, string> } | undefined)?.segment_assignments || {}}
-                            jumpToTime={transcriptJumpTime}
+                            jumpToTime={transcriptJump}
                             onTimestampClick={handleTimestampClick}
                             currentTime={currentTime}
                             screenshots={screenshots}
@@ -1887,10 +1897,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       recordingId={meeting.id}
                       durationSeconds={recordingDuration}
                       readOnly={demoMode}
-                      onPlaybackStart={() => audioRef.current?.pause()}
+                      onPlaybackStart={playback.pause}
                       onJumpToTranscript={(time) => {
-                        setTranscriptJumpTime(time);
                         selectTab('transcript');
+                        setTranscriptJump({ time });
                         handleTimestampClick(time);
                       }}
                       onUpdated={(transcription) => setMeeting((current) => (
@@ -2267,7 +2277,17 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   {selectedScreenshot.display_title ? ` · ${selectedScreenshot.display_title}` : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {!!meeting.transcription?.segments?.length && (
+                  <Button size="sm" variant="secondary" onClick={() => {
+                    setSelectedScreenshotKey(null);
+                    selectTab('transcript');
+                    setTranscriptJump({ time: selectedScreenshot.timestamp, screenshotId: selectedScreenshot.screenshot_id });
+                    handleTimestampClick(selectedScreenshot.timestamp);
+                  }}>
+                    {lang === 'it' ? 'Ascolta nel testo' : 'Play in transcript'}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"

@@ -781,6 +781,12 @@ async function ensureSession(): Promise<void> {
   return sessionPromise;
 }
 
+export class ApiResponseError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function request(url: string, options: RequestInit = {}, retrying = false): Promise<Response> {
   if (!isPublicRequest(url)) {
     await ensureSession();
@@ -803,7 +809,7 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
       detail = bodyText;
     }
   }
-  throw new Error(detail);
+  throw new ApiResponseError(response.status, detail);
 }
 
 export const ApiClient = {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronRight, FileText } from 'lucide-react';
-import { ApiClient, type AnalysisRun } from '../../api/apiClient';
+import { ApiClient, ApiResponseError, type AnalysisRun } from '../../api/apiClient';
 import { useTranslation } from '../../i18n/i18n';
 import { renderMarkdown } from '../../utils/markdown';
 import { Button } from '../ui/Button';
@@ -22,9 +22,9 @@ export default function DocumentResults({ route, navigateTo, filter, onFilter }:
   const { t, lang } = useTranslation();
   const it = lang === 'it';
   const fromActivities = route?.startsWith('run/');
-  const id = route?.split('/')[1];
+  const id = route?.match(/^(?:run|document)\/([a-zA-Z0-9_-]+)$/)?.[1];
   const [results, setResults] = useState<AnalysisRun[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'missing' | 'invalid' | 'unavailable' | null>(null);
   const [attempt, setAttempt] = useState(0);
   const title = (run: AnalysisRun) => typeof run.result?.title === 'string' && run.result.title.trim()
     ? run.result.title : it ? 'Analisi documento' : 'Document analysis';
@@ -33,23 +33,29 @@ export default function DocumentResults({ route, navigateTo, filter, onFilter }:
     let current = true;
     async function load() {
       if (route) {
-        if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid run');
+        if (!id) return null;
         const run = await ApiClient.getAnalysisRun(id);
-        if (run.scope_type !== 'inline_text' || run.id !== id) throw new Error('Unexpected run');
+        if (run.scope_type !== 'inline_text' || run.id !== id) return null;
         return [run];
       }
       const { items } = await ApiClient.listAnalysisRuns({ scope_type: 'inline_text', limit: 100 });
       // Structured notes may project several virtual views from the same run.
       return items.filter(run => run.scope_type === 'inline_text' && !run.id.includes('::'));
     }
-    load().then(items => { if (current) setResults(items); })
-      .catch(() => { if (current) setFailed(true); });
+    load().then(items => {
+      if (!current) return;
+      if (items) setResults(items);
+      else setFailure('invalid');
+    }).catch(error => {
+      if (!current) return;
+      setFailure(route && error instanceof ApiResponseError && error.status === 404 ? 'missing' : 'unavailable');
+    });
     return () => { current = false; };
   }, [attempt, id, route]);
 
   const reload = () => {
     setResults(null);
-    setFailed(false);
+    setFailure(null);
     setAttempt(value => value + 1);
   };
   const run = route && results?.[0];
@@ -78,9 +84,13 @@ export default function DocumentResults({ route, navigateTo, filter, onFilter }:
         </Button>
       </div>}
     </header>
-    {failed ? <Card role="alert">
-      <p className="mb-3">{it ? 'Risultati non disponibili.' : 'Results unavailable.'}</p>
-      <Button variant="secondary" onClick={reload}>{it ? 'Riprova' : 'Retry'}</Button>
+    {failure ? <Card role="alert">
+      <p className="mb-3">{failure === 'missing'
+        ? (it ? 'Analisi non trovata. Potrebbe essere stata rimossa.' : 'Analysis not found. It may have been removed.')
+        : failure === 'invalid'
+          ? (it ? 'Il link non identifica un’analisi di documento valida.' : 'This link does not identify a valid document analysis.')
+          : (it ? 'Impossibile caricare i risultati. Riprova tra poco.' : 'Unable to load results. Try again shortly.')}</p>
+      {failure !== 'invalid' && <Button variant="secondary" onClick={reload}>{it ? 'Riprova' : 'Retry'}</Button>}
     </Card> : !results ? <p role="status">{t('common.loading')}</p> : run ? (
       <Card className="space-y-4">
         {run.status === 'completed' && body

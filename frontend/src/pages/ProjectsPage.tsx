@@ -103,7 +103,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
   const [projects, setProjects] = useState<Project[]>(() =>
     demoMode ? getDemoProjects(lang) : (projectViewSnapshot ?? [])
   );
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(!demoMode && projectViewSnapshot !== null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
   const [selectedProjectName, setSelectedProjectName] = useState(savedProjectView.name);
@@ -111,9 +111,11 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
   const [projectRange, setProjectRange] = useState<TimeRangeState>(savedProjectView.range);
   const [editingRecordingId, setEditingRecordingId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
-  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [activeRecordingForProject, setActiveRecordingForProject] = useState<Recording | null>(null);
-  const [existingProjectsList, setExistingProjectsList] = useState<string[]>([]);
+  const existingProjectsList = useMemo(
+    () => projects.filter(project => !project.is_unassigned).map(project => project.name),
+    [projects],
+  );
   const [showAllTimeline, setShowAllTimeline] = useState(savedProjectView.showAll);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('projects_sidebar_collapsed') === 'true');
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
@@ -142,7 +144,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     { mode: 'custom' as const, label: lang === 'it' ? 'Custom' : 'Custom' },
   ], [lang]);
 
-  const loadProjects = async () => {
+  const loadProjects = async (movedId?: string) => {
     const generation = ++requestGeneration.current;
     setRefreshError(null);
     if (demoMode) {
@@ -166,6 +168,14 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
       const response = await ApiClient.listProjects();
       if (generation !== requestGeneration.current) return;
       const items = response.items || [];
+      // Projects are derived from recordings. Moving the last meeting can
+      // remove its source entirely. In that case follow the moved meeting.
+      if (movedId) {
+        const destination = items.find(project => project.items.some(item => item.recording.id === movedId));
+        if (destination) {
+          setSelectedProjectName(current => items.some(project => project.name === current) ? current : destination.name);
+        }
+      }
       projectViewSnapshot = items;
       setProjects(items);
     } catch (err: unknown) {
@@ -284,33 +294,15 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     }
   };
 
-  const handleAssignProject = async (recording: Recording) => {
-    if (demoMode) {
-      showToast(t('dashboard.toastDemoNoModify'), 'info');
-      return;
-    }
-    let list: string[] = [];
-    try {
-      const projsData = await ApiClient.listProjects();
-      list = (projsData.items || [])
-        .filter((project) => !project.is_unassigned)
-        .map((project) => project.name);
-    } catch {}
-
-    setExistingProjectsList(list);
-    setActiveRecordingForProject(recording);
-    setIsProjectModalOpen(true);
-  };
-
   const handleConfirmProject = async (projectName: string) => {
     if (demoMode) return;
     if (!activeRecordingForProject) return;
     try {
       await ApiClient.updateRecording(activeRecordingForProject.id, { project_name: projectName });
       showToast(t('transcription.projectUpdateSuccess'), 'success');
-      setIsProjectModalOpen(false);
       setActiveRecordingForProject(null);
-      loadProjects();
+      rememberInPlace(activeRecordingForProject.id);
+      await loadProjects(activeRecordingForProject.id);
     } catch (err: any) {
       showToast(t('transcription.projectUpdateError', { error: err.message }), 'error');
     }
@@ -324,8 +316,8 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     navigateTo('recording');
   };
 
-  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading, demoMode);
-  const { remember } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading, demoMode);
+  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading && !refreshing, demoMode);
+  const { remember, rememberInPlace } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading && !refreshing, demoMode);
 
   if (loading) {
     return (
@@ -502,7 +494,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
                   onRename={() => handleRenameClick(item.recording)}
                   onSaveRename={() => handleSaveRename(item.recording)}
                   onCancelRename={() => setEditingRecordingId(null)}
-                  onAssignProject={() => handleAssignProject(item.recording)}
+                  onAssignProject={() => setActiveRecordingForProject(item.recording)}
                   onOpen={() => { remember(item.recording.id); navigateTo('meeting', item.recording.id); }}
                   demoMode={demoMode}
                 />
@@ -626,11 +618,11 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
       </main>
 
       <ProjectPromptModal
-        isOpen={isProjectModalOpen}
+        isOpen={Boolean(activeRecordingForProject)}
         initialValue={activeRecordingForProject?.project_name || ''}
         onConfirm={handleConfirmProject}
         onCancel={() => {
-          setIsProjectModalOpen(false);
+          if (activeRecordingForProject) rememberInPlace(activeRecordingForProject.id);
           setActiveRecordingForProject(null);
         }}
         existingProjects={existingProjectsList}

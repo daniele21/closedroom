@@ -1120,6 +1120,12 @@ async function stop(process) {
   if (process.exitCode === null) process.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 
@@ -1832,7 +1838,7 @@ try {
   await browser.clickCss('[data-meeting-project-edit="true"]');
   await waitCount('metadata_projects_list', 1);
   const projectInput = await browser.execute(`
-    const input = document.querySelector('div.fixed.inset-0.z-50 form input');
+    const input = document.querySelector('[data-project-assignment] input');
     if (!input) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     setter.call(input, 'User Success');
@@ -1840,14 +1846,14 @@ try {
     return true;
   `);
   if (!projectInput) throw new Error('saved Meeting project editor not available');
-  await browser.clickCss('div.fixed.inset-0.z-50 form button[type="submit"]');
+  await browser.clickCss('[data-project-assignment] button[type="submit"]');
   await waitCount('metadata_project', 1);
   let projectShown = false;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     projectShown = await browser.execute(`
       const edit = document.querySelector('[data-meeting-project-edit="true"]');
       return Boolean(edit?.textContent?.includes('User Success') &&
-        !document.querySelector('div.fixed.inset-0.z-50 form'));
+        !document.querySelector('[data-project-assignment]'));
     `);
     if (projectShown) break;
     await sleep(100);

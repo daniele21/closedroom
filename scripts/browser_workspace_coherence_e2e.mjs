@@ -382,6 +382,13 @@ async function stop(process) {
   if (process.exitCode === null) process.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { holdFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await startSettingsFixture(port);
+  await holdFixture(port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 const vitePort = await freePort();

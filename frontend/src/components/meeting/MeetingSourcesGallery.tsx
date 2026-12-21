@@ -22,7 +22,7 @@ interface MeetingSourcesGalleryProps {
   getVisualContext: (shot: RecordingScreenshot) => SourceVisual | null;
   screenshotTimestampLabel: (time: number) => string;
   onOpenScreenshot: (shot: RecordingScreenshot) => void;
-  onSeek: (time: number) => void;
+  onSeek: (time: number, noteId: string) => void;
   onReloadScreenshots: () => void;
   onToggleShowAll: () => void;
 }
@@ -56,7 +56,7 @@ export function MeetingSourcesGallery({
     <button
       key={`note-${note.note_id}`}
       type="button"
-      onClick={() => onSeek(note.timestamp)}
+      onClick={() => onSeek(note.timestamp, note.note_id)}
       className="flex w-full gap-3 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-left text-xs text-text-secondary hover:border-border-focus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
       aria-label={`${lang === 'it' ? 'Vai alla nota' : 'Seek note'} ${screenshotTimestampLabel(note.timestamp)}`}
       data-meeting-user-note-id={note.note_id}

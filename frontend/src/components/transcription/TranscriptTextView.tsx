@@ -1,3 +1,4 @@
+import { useTranscriptJump, type TranscriptJump } from './useTranscriptJump';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { RecordingNote, RecordingScreenshot, TranscriptionSegment } from '../../api/apiClient';
 import { formatTime } from '../../utils/formatters';
@@ -19,7 +20,7 @@ interface TranscriptTextViewProps {
   onReassignTurn?: (segment: TranscriptionSegment, target: string | null) => Promise<void>;
   onRefreshTranscript?: () => Promise<void>;
   turnOverrides?: Record<string, string>;
-  jumpToTime?: number | null;
+  jumpToTime?: TranscriptJump | null;
   onTimestampClick?: (time: number) => void;
   currentTime?: number;
   screenshots?: RecordingScreenshot[];
@@ -82,15 +83,7 @@ export default function TranscriptTextView({
 }: TranscriptTextViewProps) {
   const { lang } = useTranslation();
   const [currentPage, setCurrentPage] = useState(0);
-  // A jump from the voice timeline must reveal the corresponding transcript
-  // page, not merely seek the hidden audio player.
-  useEffect(() => {
-    if (jumpToTime == null || !Number.isFinite(jumpToTime) || !segments.length) return;
-    const containing = segments.findIndex((segment) => segment.start <= jumpToTime && segment.end >= jumpToTime);
-    const closest = containing >= 0 ? containing : segments.findIndex((segment) => segment.start >= jumpToTime);
-    const index = closest >= 0 ? closest : segments.length - 1;
-    setCurrentPage(Math.floor(index / SEGMENTS_PER_PAGE));
-  }, [jumpToTime, segments]);
+  const timeline = useTranscriptJump(jumpToTime, segments, currentPage, SEGMENTS_PER_PAGE, setCurrentPage);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [showAudioDetails, setShowAudioDetails] = useState(false);
@@ -614,7 +607,7 @@ export default function TranscriptTextView({
       </div>
 
       {/* Readable conversation by default; original segment cards remain an explicit detailed view. */}
-      <div className={displayMode === 'conversation' ? 'flex flex-col gap-0.5' : 'flex flex-col gap-3'}>
+      <div ref={timeline} className={displayMode === 'conversation' ? 'flex flex-col gap-0.5' : 'flex flex-col gap-3'}>
         {displayTimelineItems.map((item) => {
           if (item.kind === 'note') {
             return renderNoteMarker(item.note);
@@ -659,7 +652,7 @@ export default function TranscriptTextView({
                   </div>
                   <p className="text-sm leading-6 text-text-primary select-text">
                     {item.segments.map((segment, index) => (
-                      <span key={segment.id} data-transcript-segment-id={segment.id}>
+                      <span key={segment.id} data-transcript-segment-id={segment.id} tabIndex={-1}>
                         {index > 0 ? ' ' : ''}{renderHighlightedText(segment.text, segment.id)}
                       </span>
                     ))}
@@ -687,7 +680,7 @@ export default function TranscriptTextView({
 
           return (
             <div
-              key={seg.id}
+              key={seg.id} data-transcript-segment-id={seg.id} tabIndex={-1}
               className={`p-3 rounded-xl border border-border-subtle/70 transition-all duration-200 flex flex-col gap-1.5 ${colorClass} ${
                 isPlaying ? 'ring-2 ring-accent bg-accent/5' : 'bg-bg-surface/30'
               }`}

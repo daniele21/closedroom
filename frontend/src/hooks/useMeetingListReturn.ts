@@ -18,7 +18,7 @@ let pending: Anchor | undefined;
 let serial = 0;
 
 export function useMeetingListReturn(surface: Surface, ids: string[], ready: boolean, demo: boolean) {
-  const [anchor] = useState(() => pending?.surface === surface && pending.demo === demo
+  const [anchor, setAnchor] = useState(() => pending?.surface === surface && pending.demo === demo
     && pending.key === history.state?.listReturn ? pending : undefined);
   const rows = () => document.querySelectorAll<HTMLButtonElement>(`[data-return-row="${surface}"]`);
 
@@ -41,15 +41,19 @@ export function useMeetingListReturn(surface: Surface, ids: string[], ready: boo
     return () => cancelAnimationFrame(frame);
   });
 
-  function remember(id: string, page = 1) {
+  function remember(id: string, page = 1, inPlace = false) {
     const index = ids.indexOf(id);
     if (index < 0) return;
     const innerScroll = rows()[index]?.closest('.overflow-y-auto')?.scrollTop ?? 0;
     pending = { surface, demo, key: ++serial, id, index, page, scroll: window.scrollY, innerScroll };
+    if (inPlace) {
+      setAnchor(pending);
+      return;
+    }
     history.replaceState({ ...history.state, listReturn: serial }, '');
   }
   function cancelReturn() {
     if (pending === anchor) pending = undefined;
   }
-  return { remember, cancelReturn, returnPage: anchor?.page ?? 1 };
+  return { remember, rememberInPlace: (id: string) => remember(id, 1, true), cancelReturn, returnPage: anchor?.page ?? 1 };
 }

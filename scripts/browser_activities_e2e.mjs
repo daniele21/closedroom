@@ -47,6 +47,11 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/brand/')) { res.writeHead(404); return res.end(); }
   return json({});
 });
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  await serveFixture(server, backendPort);
+}
+
 await new Promise((r) => server.listen(backendPort, '127.0.0.1', r));
 await fs.mkdir(evidence, { recursive: true });
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'closedroom-activities-'));

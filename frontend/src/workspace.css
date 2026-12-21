@@ -415,6 +415,87 @@
   letter-spacing: -0.02em;
 }
 
+/* A page title and its supporting line share one reading order, regardless
+   of whether the page uses h1 or h2 under the application heading. */
+.workspace-content :is([data-meetings-page], [data-activities-page], [data-document-results]) > header h1,
+.workspace-content[data-workspace-page="settings"] > div > header h2,
+.workspace-content [data-tour="project-situation"] h2 {
+  min-width: 0;
+  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.workspace-content :is([data-meetings-page], [data-activities-page]) > header h1 > svg {
+  flex-shrink: 0;
+  width: 1.375rem;
+  height: 1.375rem;
+  color: var(--workspace-ink);
+}
+
+.workspace-content [data-activities-page] > header,
+.workspace-content [data-tour="project-situation"] {
+  flex-wrap: wrap;
+}
+
+.workspace-content [data-tour="project-situation"] > div:first-child {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+/* Allow directory inputs to shrink before the adjacent Browse button clips. */
+.workspace-content[data-workspace-page="settings"] div:has(> input:is(
+  #settings-recordings-dir, #settings-transcriptions-dir, #settings-local-model-path
+)) {
+  min-width: 0;
+}
+
+/* The project sidebar takes space independently of the window size.
+   The row must yield to the available panel width, including during rename. */
+.workspace-content [data-tour="project-timeline"] {
+  container: project-timeline / inline-size;
+}
+
+[data-tour="project-timeline"] .grid:has([data-return-row="project"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-tour="project-timeline"] .grid:has([data-return-row="project"]) > div:last-child {
+  justify-content: flex-start;
+}
+
+[data-tour="project-timeline"] h3.truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container project-timeline (min-width: 36rem) {
+  [data-tour="project-timeline"] .grid:has([data-return-row="project"]):not(:has(input)) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+}
+
+/* The dark theme uses bright status colors. On light surfaces darken
+   only the label, keeping the existing status dots and backgrounds. */
+[data-theme="light"] .workspace-shell span.rounded-full.text-success {
+  color: #13633e;
+}
+
+[data-theme="light"] .workspace-shell span.rounded-full.text-info {
+  color: #194f97;
+}
+
+[data-theme="light"] .workspace-shell span.rounded-full.text-warning {
+  color: #804600;
+}
+
+[data-theme="light"] .workspace-shell span.rounded-full.text-danger {
+  color: #9e2341;
+}
+
 .workspace-content .surface-primary,
 .workspace-content .surface-supporting,
 .workspace-content .premium-hero {
