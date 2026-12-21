@@ -1,3 +1,4 @@
+import { compareAnchors } from './placeMarkers';
 import { useLayoutEffect, useRef } from 'react';
 import type { TranscriptionSegment } from '../../api/apiClient';
 
@@ -16,7 +17,7 @@ export function useTranscriptJump(
     const { time, noteId, screenshotId } = jump;
     const marker = noteId || screenshotId;
     const containing = segments.filter(segment => segment.start <= time && time <= segment.end)
-      .sort((a, b) => b.start - a.start || a.end - b.end || a.id - b.id)[0];
+      .sort((a, b) => compareAnchors(b, a))[0];
     const next = segments.findIndex(segment => segment.start > time);
     const index = containing ? segments.indexOf(containing) : next < 0
       ? segments.length - 1 : Math.max(0, next - (marker ? 1 : 0));

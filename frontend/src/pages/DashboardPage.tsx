@@ -347,6 +347,21 @@ export default function DashboardPage({
     />
   );
 
+  // The first-run and empty-period surfaces expose the same actions.
+  const creationActions = (hero: boolean) => (
+    <>
+      <Button size={hero ? 'lg' : 'md'} disabled={demoMode} onClick={() => navigateTo('recording')}>
+        {hero && <Mic className="h-5 w-5" aria-hidden="true" />}
+        {t('dashboard.btnRecord')}
+      </Button>
+      <Button size={hero ? 'lg' : 'md'} variant="secondary" disabled={demoMode}
+        onClick={() => navigateTo('transcription', 'import-audio')}>
+        {hero && <FileAudio className="h-5 w-5" aria-hidden="true" />}
+        {t('dashboard.btnImport')}
+      </Button>
+    </>
+  );
+
   if (!hasAnyData && !demoMode) {
     return (
       <>
@@ -354,18 +369,7 @@ export default function DashboardPage({
           icon={Mic}
           title={t('demo.emptyTitle')}
           description={t('demo.emptyDesc')}
-          primaryAction={
-            <>
-              <Button size="lg" onClick={() => navigateTo('recording')}>
-                <Mic className="h-5 w-5" aria-hidden="true" />
-                {t('demo.emptyCta')}
-              </Button>
-              <Button size="lg" variant="secondary" onClick={() => navigateTo('transcription', 'import-audio')}>
-                <FileAudio className="h-5 w-5" aria-hidden="true" />
-                {t('dashboard.btnImport')}
-              </Button>
-            </>
-          }
+          primaryAction={creationActions(true)}
           secondaryAction={
             onActivateDemo ? (
               <Button size="lg" variant="secondary" onClick={onActivateDemo}>
@@ -401,7 +405,7 @@ export default function DashboardPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase text-accent">{rangeLabel}</span>
+              <h1 className="text-xs font-semibold uppercase text-accent">{rangeLabel}</h1>
               <Badge variant="success">{t('dashboard.localBadge')}</Badge>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -522,8 +526,7 @@ export default function DashboardPage({
                 className="mx-auto w-full max-w-md py-6"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button onClick={() => navigateTo('recording')} disabled={demoMode}>{t('dashboard.btnRecord')}</Button>
-                    <Button variant="secondary" onClick={() => navigateTo('transcription', 'import-audio')} disabled={demoMode}>{t('dashboard.btnImport')}</Button>
+                    {creationActions(false)}
                   </div>
                 }
               />

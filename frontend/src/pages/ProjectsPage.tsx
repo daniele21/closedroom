@@ -344,7 +344,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
         icon={FolderKanban}
         title={t('projects.empty')}
         description={lang === 'it' ? 'Assegna un progetto a un meeting o crea una nuova registrazione per iniziare.' : 'Assign a project to a meeting or create a new recording to start.'}
-        action={<Button onClick={() => navigateTo('recording')}>{lang === 'it' ? 'Registra meeting' : 'Record meeting'}</Button>}
+        action={<Button onClick={() => navigateTo('recording')}>{t('dashboard.btnRecord')}</Button>}
       />
     );
   }
@@ -406,7 +406,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
           />
         </div>
 
-        <main className="flex min-w-0 flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {/* Compact Hero Bar */}
           <section className="surface-primary rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4" data-tour="project-situation">
             <div className="min-w-0 flex items-start gap-3">
@@ -424,9 +424,9 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
                   <span className="text-xs font-semibold uppercase text-accent">{t('projects.projectLabel')}</span>
                   <Badge variant={readyCount > 0 ? 'success' : 'info'}>{projectRangeLabel}</Badge>
                 </div>
-                <h2 className="mt-1.5 break-words text-xl font-bold text-text-primary">
+                <h1 className="mt-1.5 break-words text-xl font-bold text-text-primary">
                   {selectedProject.name}
-                </h2>
+                </h1>
               </div>
             </div>
 
@@ -615,7 +615,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
             </dl>
           </AdvancedDetailsAccordion>
         </div>
-      </main>
+      </div>
 
       <ProjectPromptModal
         isOpen={Boolean(activeRecordingForProject)}

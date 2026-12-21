@@ -8,15 +8,17 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, label, error, type = 'text', id, ...props }, ref) => {
+    const generatedId = React.useId();
+    const controlId = id ?? (label ? generatedId : undefined);
     return (
       <div className="flex flex-col gap-1.5 w-full">
         {label && (
-          <label htmlFor={id} className="text-sm font-medium text-text-secondary">
+          <label htmlFor={controlId} className="text-sm font-medium text-text-secondary">
             {label}
           </label>
         )}
         <input
-          id={id}
+          id={controlId}
           type={type}
           ref={ref}
           className={cn(

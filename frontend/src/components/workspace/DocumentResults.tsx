@@ -80,7 +80,7 @@ export default function DocumentResults({ route, navigateTo, filter, onFilter }:
           {it ? 'Analizza trascrizione' : 'Analyze transcript'}
         </Button>
         <Button onClick={() => navigateTo('analysis', 'import-file')}>
-          {it ? 'Analizza file' : 'Analyze file'}
+          {t('analysis.analyzeFile')}
         </Button>
       </div>}
     </header>

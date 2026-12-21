@@ -8,16 +8,16 @@ interface NewItemDialogProps {
 }
 
 export function NewItemDialog({ project, navigate }: NewItemDialogProps) {
-  const { lang } = useTranslation();
+  const { t, lang } = useTranslation();
   const it = lang === 'it';
   const actions = [
-    { icon: Mic, title: it ? 'Registra riunione' : 'Record meeting', page: 'recording',
+    { icon: Mic, title: t('dashboard.btnRecord'), page: 'recording',
       hint: project ? (it ? `Progetto · ${project}` : `Project · ${project}`) : (it ? 'Scegli titolo e progetto' : 'Choose a title and project') },
-    { icon: AudioLines, title: it ? 'Importa audio' : 'Import audio', page: 'transcription', detail: 'import-audio',
+    { icon: AudioLines, title: t('dashboard.btnImport'), page: 'transcription', detail: 'import-audio',
       hint: it ? 'Trascrivi un file audio' : 'Transcribe an audio file' },
     { icon: Layers, title: it ? 'Unisci trascrizioni' : 'Merge transcripts', page: 'transcription', detail: 'merge-audio',
       hint: it ? 'Combina il testo senza unire l’audio' : 'Combine text without joining audio' },
-    { icon: FileText, title: it ? 'Analizza file' : 'Analyze file', page: 'analysis', detail: 'import-file',
+    { icon: FileText, title: t('analysis.analyzeFile'), page: 'analysis', detail: 'import-file',
       hint: it ? 'Analizza testo, JSON o audio' : 'Analyze text, JSON or audio' },
     { icon: Files, title: it ? 'Apri documenti' : 'Open documents', page: 'analysis',
       hint: it ? 'Ritrova le analisi precedenti' : 'Find previous analyses' },

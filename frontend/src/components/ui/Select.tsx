@@ -8,15 +8,17 @@ export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElemen
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, label, error, children, id, ...props }, ref) => {
+    const generatedId = React.useId();
+    const controlId = id ?? (label ? generatedId : undefined);
     return (
       <div className="flex flex-col gap-1.5 w-full">
         {label && (
-          <label htmlFor={id} className="text-sm font-medium text-text-secondary">
+          <label htmlFor={controlId} className="text-sm font-medium text-text-secondary">
             {label}
           </label>
         )}
         <select
-          id={id}
+          id={controlId}
           ref={ref}
           className={cn(
             'px-4 py-2 bg-bg-surface border border-border-subtle rounded-lg text-sm text-text-primary focus:outline-none focus:border-border-focus focus:ring-1 focus:ring-border-focus transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed appearance-none cursor-pointer',

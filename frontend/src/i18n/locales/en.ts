@@ -11,7 +11,7 @@ const en = {
     offline: "Cannot connect to the service. Displayed states may be out of date.",
     captureWait: "Waiting for recording to end.",
     queueWait: "Waiting for current work to finish.",
-    actionFailed: "The action failed. Refresh and try again.",
+    actionFailed: "Cancellation not confirmed. Refresh to check the job status.",
     unknownSource: "Processing",
     completed: "Completed",
     failed: "Failed",
@@ -698,6 +698,7 @@ const en = {
     copyFailed: 'Copy failed'
   },
   analysis: {
+    analyzeFile: 'Analyze file',
     title: 'Analysis',
     panelTitle: 'Text Analysis',
     panelDesc: 'Generate summaries, identify main topics and extract action items from your transcriptions.',
@@ -1052,7 +1053,6 @@ const en = {
     bannerTour: 'Start tour',
     emptyTitle: 'Welcome to ClosedRoom',
     emptyDesc: 'Record your first meeting or explore the features with sample data.',
-    emptyCta: 'Record meeting',
     emptyCtaDemo: 'Explore with demo data',
     viewAll: 'View all',
     viewAllActions: 'View all actions →',

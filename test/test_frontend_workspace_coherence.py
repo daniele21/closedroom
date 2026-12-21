@@ -41,7 +41,10 @@ class WorkspaceCoherenceContractTests(unittest.TestCase):
 
     def test_legacy_recording_details_resolve_to_meeting_without_intercepting_auto_start(self) -> None:
         new_meeting_page = (ROOT / "frontend/src/pages/NewRecordingPage.tsx").read_text(encoding="utf-8")
-        self.assertIn("legacyRecordingDetail = page === 'recording'", self.app)
+        self.assertIn("const { route } = resolveWorkspaceRoute(page, detail)", self.app)
+        self.assertIn("const { route, legacySavedRecording } = resolveWorkspaceRoute(pageName, detail)", self.app)
+        self.assertIn("name === 'record' ? 'recording'", self.app)
+        self.assertIn("legacySavedRecording ? 'meeting' : pageName", self.app)
         self.assertIn("legacySavedRecording = pageName === 'recording'", self.app)
         self.assertIn("!detail.startsWith('auto/')", self.app)
         self.assertIn("window.history.replaceState(null, '', `#meeting/${detail}`)", self.app)

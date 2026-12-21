@@ -1,4 +1,5 @@
 """One isolated Chromium context and synthetic service per UX scenario."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 from selectors import DefaultSelector, EVENT_READ
@@ -23,14 +24,16 @@ def _port(process):
     raise RuntimeError("Synthetic service did not start")
 
 
-def run(number, fixture, route, case, description):
-    if not (BUILD / "index.html").is_file():
-        raise FileNotFoundError(f"Build frontend first or set UXBUILD ({BUILD})")
+@contextmanager
+def fixture_page(browser, fixture, *, build=BUILD, release_failure=False):
+    """Serve one build and synthetic API on a fresh isolated origin."""
+    if not (build / "index.html").is_file():
+        raise FileNotFoundError(f"Build frontend first or set UXBUILD ({build})")
     name = "record_while_ai_busy" if fixture == "detection" else fixture
     if name == "empty":
         name = "workspace_coherence"
     cmd = ["node", f"scripts/browser_{name}_e2e.mjs", "--fixture-only"]
-    if number == 15:
+    if release_failure:
         cmd.append("--release-failure")
     env = dict(os.environ, CLOSEDROOM_MEETING_DETECTION_E2E=str(int(fixture == "detection")))
     with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -42,27 +45,35 @@ def run(number, fixture, route, case, description):
                 url = urlsplit(request.request.url)
                 if f"{url.scheme}://{url.netloc}" != origin:
                     return request.abort()
-                asset = (BUILD / (url.path.lstrip("/") or "index.html")).resolve()
-                if asset.is_relative_to(BUILD) and asset.is_file():
+                asset = (build / (url.path.lstrip("/") or "index.html")).resolve()
+                if asset.is_relative_to(build) and asset.is_file():
                     return request.fulfill(path=asset)
                 if fixture == "empty":
                     return request.fulfill(json={"items": [], "active_count": 0, "queue_depth": 0,
                                                  "capture_blocked": False, "default_model": "synthetic"})
                 return request.continue_()
 
-            with sync_playwright() as runtime:
-                browser = runtime.chromium.launch(executable_path=os.getenv("CHROME_BINARY"))
-                page = browser.new_page(locale="en-US", viewport={"width": 1360, "height": 840})
+            page = browser.new_page(locale="en-US", viewport={"width": 1360, "height": 840})
+            try:
                 page.set_default_timeout(7000)
                 page.add_init_script("localStorage.setItem('ui_lang','en')")
                 page.route("**/*", respond)
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
-                page.goto(f"{origin}/{route}")
-                case(page)
+                yield page, origin
                 if errors:
                     raise RuntimeError(errors)
-                browser.close()
-            print(f"PASS {number:02} {description}", flush=True)
+            finally:
+                page.close()
         finally:
             process.terminate()
+
+
+def run(number, fixture, route, case, description):
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(executable_path=os.getenv("CHROME_BINARY"))
+        with fixture_page(browser, fixture, release_failure=number == 15) as (page, origin):
+            page.goto(f"{origin}/{route}")
+            case(page)
+        browser.close()
+    print(f"PASS {number:02} {description}", flush=True)

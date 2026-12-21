@@ -69,9 +69,14 @@ def demo(page):
 
 
 def legacy(page):
-    page.wait_for_url('**/#meeting/first')
-    page.locator('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').first.click()
-    page.wait_for_url('**/#meetings')
+    def check_detail():
+        page.wait_for_url('**/#meeting/first')
+        page.locator('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').first.click()
+        page.wait_for_url('**/#meetings')
+
+    check_detail()
+    page.goto(page.url.split('#')[0] + '#record/first')
+    check_detail()
 
 
 if __name__ == '__main__':
@@ -79,4 +84,4 @@ if __name__ == '__main__':
     run(26, 'workspace_coherence', '#projects', settings, 'Cancel, failed save, retry and return')
     run(27, 'workspace_coherence', '#projects', tour, 'Tour exit restores Projects')
     run(28, 'workspace_coherence', '#projects', demo, 'Demo exit restores the original list')
-    run(29, 'activities', '#recording/first', legacy, 'Legacy recording resolves to meeting and library')
+    run(29, 'activities', '#recording/first', legacy, 'Both legacy recording aliases resolve to meeting and library')

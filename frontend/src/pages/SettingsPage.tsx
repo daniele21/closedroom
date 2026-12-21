@@ -449,7 +449,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onReturn} data-settings-return>
           {lang === 'it' ? '← Indietro' : '← Back'}
         </Button>
-        <h2 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h2>
+        <h1 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h1>
         <p className="mt-1 text-sm text-text-secondary">
           {lang === 'it'
             ? 'Vai a una sezione. Per applicare le modifiche salva in fondo alla pagina.'
@@ -476,7 +476,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 id="pref-storage" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h3>
+            <h2 id="pref-storage" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it' ? 'Scegli dove desideri conservare le registrazioni, senza modificare il funzionamento locale.' : 'Choose where you want recordings stored, without changing local processing.'}
             </p>
@@ -526,7 +526,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           {storagePreference === 'gcs' && (
             <div className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning/5 p-4" data-storage-gcs-preparation="true">
               <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Preparazione GCS' : 'GCS preparation'}</h4>
+                <h3 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Preparazione GCS' : 'GCS preparation'}</h3>
                 <Badge variant="warning">{lang === 'it' ? 'Non attivo' : 'Not active'}</Badge>
               </div>
               <p className="text-xs text-text-secondary" role="status">
@@ -572,9 +572,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           </div>
           <div className="border-t border-border-subtle pt-4" data-storage-retention-preference="true">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-semibold text-text-primary">
+              <h3 className="text-sm font-semibold text-text-primary">
                 {lang === 'it' ? 'Ridondanza audio su Mac' : 'Mac audio redundancy'}
-              </h4>
+              </h3>
               <Badge variant="warning">
                 {lang === 'it' ? 'Pulizia non disponibile' : 'Cleanup unavailable'}
               </Badge>
@@ -605,9 +605,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 id="pref-meeting" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
+            <h2 id="pref-meeting" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Meeting' : 'Meetings'}
-            </h3>
+            </h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it'
                 ? 'Preferenze che cambiano il risultato, non il motore che ClosedRoom usa per ottenerlo.'
@@ -627,9 +627,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 id="pref-privacy" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
+            <h2 id="pref-privacy" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Privacy e processing' : 'Privacy & processing'}
-            </h3>
+            </h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it'
                 ? 'ClosedRoom usa le scelte correnti automaticamente. Apri Avanzate solo se vuoi cambiare provider o modello.'
@@ -649,9 +649,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         </Card>
 
         <Card className="flex flex-col gap-3" data-settings-meeting-detection="true">
-          <h3 id="pref-detection" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
+          <h2 id="pref-detection" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Rilevamento riunioni' : 'Meeting detection'}
-          </h3>
+          </h2>
           <p className="text-xs text-text-secondary">
             {lang === 'it'
               ? 'Quando Zoom o Teams usano il microfono, ClosedRoom può proporti di registrare. Il rilevamento avviene sul Mac senza ascoltare l’audio. Non registra senza un tuo click.'
@@ -731,7 +731,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
               <div>
                 <div className="flex items-center gap-2">
                   <PanelTop className="h-4 w-4 text-text-muted" aria-hidden="true" />
-                  <h3 id="pref-menu" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">Menu bar</h3>
+                  <h2 id="pref-menu" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">Menu bar</h2>
                 </div>
                 <p className="mt-1 text-xs text-text-muted">
                   {lang === 'it'
@@ -837,7 +837,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
             <div id="settings-advanced-processing" className="flex flex-col gap-6 border-t border-border-subtle p-5">
               <section className="flex flex-col gap-4">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">{t('settings.transcriptionDefaultsTitle')}</h4>
+                  <h3 className="text-sm font-semibold text-text-primary">{t('settings.transcriptionDefaultsTitle')}</h3>
                   <p className="mt-1 text-xs text-text-muted">{t('settings.transcriptionDefaultsDesc')}</p>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -901,7 +901,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
 
               <section className="flex flex-col gap-4 border-t border-border-subtle pt-5">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">{t('settings.aiAnalysisTitle')}</h4>
+                  <h3 className="text-sm font-semibold text-text-primary">{t('settings.aiAnalysisTitle')}</h3>
                   <p className="mt-1 text-xs text-text-muted">
                     {lang === 'it'
                       ? 'Override espliciti per note e analisi.'
@@ -953,9 +953,9 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
 
               <section className="flex flex-col gap-4 border-t border-border-subtle pt-5">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">
+                  <h3 className="text-sm font-semibold text-text-primary">
                     {lang === 'it' ? 'Override workflow' : 'Workflow overrides'}
-                  </h4>
+                  </h3>
                   <p className="mt-1 text-xs text-text-muted">
                     {lang === 'it'
                       ? 'Compatibilità e controlli esperti. ClosedRoom li renderà progressivamente automatici o on-demand.'
@@ -1031,10 +1031,10 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
             <div id="settings-developer-diagnostics" className="flex flex-col gap-5 border-t border-border-subtle p-5">
               {localProvider && (
                 <section className="flex flex-col gap-4">
-                  <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
                     <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                     {lang === 'it' ? 'Runtime locale' : 'Local runtime'}
-                  </h4>
+                  </h3>
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <Select label={t('settings.localLlmMode')} value={localLlmMode} onChange={(event) => setLocalLlmMode(event.target.value as LocalLlmMode)}>
                       <option value="auto">{t('settings.localLlmModeAuto')}</option>
@@ -1087,7 +1087,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
                     <div>
                       <div className="flex items-center gap-2">
                         <Bug className="h-4 w-4 text-text-muted" aria-hidden="true" />
-                        <h4 className="text-sm font-semibold text-text-primary">{t('settings.localLlmServiceTitle')}</h4>
+                        <h3 className="text-sm font-semibold text-text-primary">{t('settings.localLlmServiceTitle')}</h3>
                         <Badge variant={llmService?.status === 'ready' ? 'success' : llmService?.status === 'failed' || llmService?.status === 'crashed' ? 'danger' : 'warning'}>
                           {llmService?.status || 'unknown'}
                         </Badge>

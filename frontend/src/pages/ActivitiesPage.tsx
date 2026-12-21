@@ -13,6 +13,7 @@ export default function ActivitiesPage({ activities, navigateTo }: {
 }) {
   const { t } = useTranslation();
   const active = activities.items.filter((job) => !TERMINAL_JOB_STATUSES.has(job.status));
+  const queueKnown = !activities.loading && !activities.stale;
   const recent = activities.items.filter((job) => TERMINAL_JOB_STATUSES.has(job.status));
   const open = (job: ActivityJob) => {
     remember(job.id);
@@ -53,8 +54,13 @@ export default function ActivitiesPage({ activities, navigateTo }: {
       <Button variant="ghost" size="sm" onClick={() => void activities.refresh()}>{t('activities.refresh')}</Button>
     </header>
     {activities.stale && <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-text-secondary" role="alert">{t('activities.offline')}</p>}
-    <section aria-labelledby="active-activities"><h2 id="active-activities" className="text-sm font-semibold text-text-primary">{t('activities.active')} · {active.length}</h2>
-      {activities.loading ? <p className="py-5 text-sm text-text-secondary" role="status">{t('common.loading')}</p> : active.length ? <ul className="divide-y divide-border-subtle">{active.map((job) => row(job, true))}</ul> : <p className="py-5 text-sm text-text-secondary">{t('activities.empty')}</p>}
+    <section aria-labelledby="active-activities">
+      <h2 id="active-activities" className="text-sm font-semibold text-text-primary">
+        {t('activities.active')}{queueKnown && ` · ${active.length}`}
+      </h2>
+      {activities.loading && <p className="py-5 text-sm text-text-secondary" role="status">{t('common.loading')}</p>}
+      {active.length > 0 && <ul className="divide-y divide-border-subtle">{active.map((job) => row(job, true))}</ul>}
+      {queueKnown && !active.length && <p className="py-5 text-sm text-text-secondary">{t('activities.empty')}</p>}
     </section>
     {recent.length > 0 && <section aria-labelledby="recent-activities"><h2 id="recent-activities" className="text-sm font-semibold text-text-primary">{t('activities.recent')}</h2><ul className="divide-y divide-border-subtle">{recent.map((job) => row(job, false))}</ul></section>}
   </div>;

@@ -6,9 +6,9 @@ SIZES = [(1280, 800, 1), (1024, 700, 1), (900, 600, 1), (640, 480, 1), (640, 480
 TITLES = {
     "meetings": "[data-meetings-page] header h1",
     "activities": "[data-activities-page] header h1",
-    "settings": "[data-workspace-page=settings] header h2",
+    "settings": "[data-workspace-page=settings] header h1",
     "analysis": "[data-document-results] header h1",
-    "projects": "[data-tour=project-situation] h2",
+    "projects": "[data-tour=project-situation] h1",
 }
 
 
@@ -49,6 +49,23 @@ def check_pages(page):
                 }""")
                 assert not check["clipped"], (route, theme, width, scale, check)
                 assert 20 * scale <= check["size"] <= 24 * scale, (route, theme, width, scale, check)
+
+
+    # A queue badge used to cover Settings at compact widths.
+    jobs = [{"id": str(i), "type": "transcription", "status": "queued",
+             "created_at": 1791970000, "source_label": f"Job {i}"} for i in range(12)]
+    page.route("**/v1/activities*", lambda route: route.fulfill(json={
+        "items": jobs, "active_count": 0, "queue_depth": len(jobs), "capture_blocked": False,
+    }))
+    page.goto(base + "#activities")
+    badge = page.locator(".workspace-activity-count")
+    badge.wait_for()
+    for width in (320, 640, 768):
+        page.set_viewport_size({"width": width, "height": 480})
+        rect = badge.bounding_box()
+        settings = page.locator(".workspace-settings-trigger").bounding_box()
+        assert rect["x"] + rect["width"] <= settings["x"], (width, rect, settings)
+        assert settings["x"] + settings["width"] <= width, (width, settings)
 
 
 if __name__ == "__main__":

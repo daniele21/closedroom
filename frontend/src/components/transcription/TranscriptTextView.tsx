@@ -1,3 +1,4 @@
+import { compareAnchors, placeMarkers } from './placeMarkers';
 import { useTranscriptJump, type TranscriptJump } from './useTranscriptJump';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { RecordingNote, RecordingScreenshot, TranscriptionSegment } from '../../api/apiClient';
@@ -166,53 +167,19 @@ export default function TranscriptTextView({
     return segments.slice(start, start + SEGMENTS_PER_PAGE);
   }, [segments, currentPage]);
 
-  const screenshotPlacement = useMemo(() => {
-    const anchored = new Map<number, RecordingScreenshot[]>();
-    const standalone: RecordingScreenshot[] = [];
-    const ordered = [...screenshots].sort((a, b) => (
-      a.timestamp - b.timestamp || a.sequence - b.sequence || a.screenshot_id.localeCompare(b.screenshot_id)
-    ));
-
-    ordered.forEach((shot) => {
-      const candidates = segments
-        .filter((segment) => segment.start <= shot.timestamp && shot.timestamp <= segment.end)
-        .sort((a, b) => b.start - a.start || a.end - b.end || a.id - b.id);
-      const anchor = candidates[0];
-      if (!anchor) {
-        standalone.push(shot);
-        return;
-      }
-      const current = anchored.get(anchor.id) || [];
-      current.push(shot);
-      anchored.set(anchor.id, current);
-    });
-
-    return { anchored, standalone };
-  }, [screenshots, segments]);
-
-  const notePlacement = useMemo(() => {
-    const anchored = new Map<number, RecordingNote[]>();
-    const standalone: RecordingNote[] = [];
-    const ordered = [...notes].sort((a, b) => (
-      a.timestamp - b.timestamp || a.sequence - b.sequence || a.note_id.localeCompare(b.note_id)
-    ));
-
-    ordered.forEach((note) => {
-      const candidates = segments
-        .filter((segment) => segment.start <= note.timestamp && note.timestamp <= segment.end)
-        .sort((a, b) => b.start - a.start || a.end - b.end || a.id - b.id);
-      const anchor = candidates[0];
-      if (!anchor) {
-        standalone.push(note);
-        return;
-      }
-      const current = anchored.get(anchor.id) || [];
-      current.push(note);
-      anchored.set(anchor.id, current);
-    });
-
-    return { anchored, standalone };
-  }, [notes, segments]);
+  const hasMarkers = screenshots.length > 0 || notes.length > 0;
+  const orderedSegments = useMemo(
+    () => hasMarkers ? [...segments].sort(compareAnchors) : [],
+    [segments, hasMarkers],
+  );
+  const screenshotPlacement = useMemo(
+    () => placeMarkers(orderedSegments, screenshots, shot => shot.screenshot_id),
+    [orderedSegments, screenshots],
+  );
+  const notePlacement = useMemo(
+    () => placeMarkers(orderedSegments, notes, note => note.note_id),
+    [orderedSegments, notes],
+  );
 
   const timelineItems = useMemo(() => {
     const pageStartIndex = currentPage * SEGMENTS_PER_PAGE;

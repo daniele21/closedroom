@@ -341,7 +341,7 @@ function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
       </Button>
       <div className="border-b border-border-subtle pb-3">
         <span className="text-xs font-bold text-accent tracking-widest uppercase">{t('analysis.title')}</span>
-        <h2 className="text-2xl font-bold text-text-primary mt-1">{activeTab === 'import' ? (lang === 'it' ? 'Analizza file' : 'Analyze file') : t('analysis.panelTitle')}</h2>
+        <h2 className="text-2xl font-bold text-text-primary mt-1">{activeTab === 'import' ? t('analysis.analyzeFile') : t('analysis.panelTitle')}</h2>
         <p className="text-xs text-text-secondary mt-1">{activeTab === 'import' ? t('analysis.fileEffect') : t('analysis.panelDesc')}</p>
       </div>
 

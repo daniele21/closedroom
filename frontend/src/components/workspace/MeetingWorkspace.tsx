@@ -68,7 +68,7 @@ export function SectionHeader({
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-border-subtle bg-bg-glass shadow-[inset_0_1px_0_var(--surface-highlight)]">
             <Icon className="h-4 w-4 text-accent" />
           </span>
-          <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
+          <h2 className="text-sm font-semibold text-text-primary">{title}</h2>
           {tooltip && <ExplainTooltip content={tooltip} />}
         </div>
         {description && <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text-muted">{description}</p>}

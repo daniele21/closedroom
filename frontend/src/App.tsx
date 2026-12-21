@@ -42,6 +42,21 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const RecordingOverlayPage = lazy(() => import('./pages/RecordingOverlayPage'));
 const MeetingDetailPage = lazy(() => import('./pages/MeetingDetailPage'));
 
+// Links and in-app navigation must agree on which routes create a recording.
+// A saved recording always opens its meeting. Only auto/<token> is a native handoff.
+const workspacePages = new Set([
+  'home', 'meetings', 'recording', 'transcription', 'projects', 'analysis',
+  'settings', 'overlay', 'activities', 'meeting',
+]);
+
+function resolveWorkspaceRoute(name: string, detail: string | null) {
+  const pageName = name === 'record' ? 'recording'
+    : name === 'transcribe' ? 'transcription'
+    : workspacePages.has(name) ? name : 'home';
+  const legacySavedRecording = pageName === 'recording' && !!detail && !detail.startsWith('auto/');
+  return { route: legacySavedRecording ? 'meeting' : pageName, legacySavedRecording };
+}
+
 function MainApp() {
   const { t, lang, setLang } = useTranslation();
   const { showToast } = useToast();
@@ -71,20 +86,7 @@ function MainApp() {
   const activities = useActivities(!isDemoActive && activePage !== 'overlay');
 
   const navigateTo = (page: string, detail: string | null = null, fromSearch = false) => {
-    const pageRouteMap: Record<string, string> = {
-      home: 'home',
-      meetings: 'meetings',
-      recording: 'recording',
-      transcription: 'transcription',
-      projects: 'projects',
-      analysis: 'analysis',
-      settings: 'settings',
-      meeting: 'meeting',
-    };
-    // Saved recordings are always reviewed in the canonical Meeting workspace.
-    // The auto/<token> route belongs to native meeting-start handoff.
-    const legacyRecordingDetail = page === 'recording' && detail !== null && !detail.startsWith('auto/');
-    const route = legacyRecordingDetail ? 'meeting' : (pageRouteMap[page] || page);
+    const { route } = resolveWorkspaceRoute(page, detail);
     const target = detail ? `#${route}/${detail}` : `#${route}`;
     if (window.location.hash === target) return;
     const history = window.history;
@@ -152,21 +154,7 @@ function MainApp() {
       const parts = hash.split('/');
       const pageName = parts[0];
       const detail = parts.slice(1).join('/');
-      const pageMap: Record<string, string> = {
-        home: 'home',
-        meetings: 'meetings',
-        record: 'recording',
-        recording: 'recording',
-        transcribe: 'transcription',
-        transcription: 'transcription',
-        projects: 'projects',
-        analysis: 'analysis',
-        settings: 'settings',
-        overlay: 'overlay',
-        activities: 'activities',
-        meeting: 'meeting',
-      };
-      const legacySavedRecording = pageName === 'recording' && Boolean(detail) && !detail.startsWith('auto/');
+      const { route, legacySavedRecording } = resolveWorkspaceRoute(pageName, detail);
       if (legacySavedRecording) {
         // Replace, do not add a duplicate history entry for old bookmarked URLs.
         window.history.replaceState(null, '', `#meeting/${detail}`);
@@ -176,7 +164,7 @@ function MainApp() {
       setRestoreSearch(reopen);
       if (reopen) window.history.replaceState({ ...window.history.state, reopenSearch: false }, '');
       setCreateOpen(false);
-      setActivePage(pageMap[legacySavedRecording ? 'meeting' : pageName] || 'home');
+      setActivePage(route);
       setRouteDetail(detail || null);
       setMoreOpen(false);
     };

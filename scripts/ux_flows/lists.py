@@ -94,7 +94,7 @@ def library(page, archive=False):
 def projects(page):
     row = page.locator('[data-return-row=project]').first
     row.wait_for()
-    title = page.locator('[data-tour=project-situation] h2')
+    title = page.locator('[data-tour=project-situation] h1')
     name = title.inner_text()
     row.click()
     back(page)
@@ -149,14 +149,14 @@ def reassign(page):
     form.locator('[type=submit]').click()
     expect(page.locator('[data-return-row=project][aria-label="Open meeting: Next"]')).to_be_focused()
     expect(digest).to_have_count(0)
-    expect(page.locator('[data-tour=project-situation] h2')).to_have_text(source)
+    expect(page.locator('[data-tour=project-situation] h1')).to_have_text(source)
     assert moved == [data["id"]]
 
     # Reassigning the final meeting can remove a project derived from recordings.
     move.click()
     form.get_by_role("button", name=destination).click()
     form.locator('[type=submit]').click()
-    expect(page.locator('[data-tour=project-situation] h2')).to_have_text(destination)
+    expect(page.locator('[data-tour=project-situation] h1')).to_have_text(destination)
     expect(page.locator('[data-return-row=project][aria-label="Open meeting: Next"]')).to_be_focused()
     assert moved == [data["id"], "Next"]
 

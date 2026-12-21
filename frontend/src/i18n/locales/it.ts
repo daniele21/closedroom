@@ -11,7 +11,7 @@ const it = {
     offline: "Connessione al servizio non disponibile. Gli stati mostrati potrebbero non essere aggiornati.",
     captureWait: "In attesa che termini la registrazione.",
     queueWait: "In attesa che si liberi il lavoro in corso.",
-    actionFailed: "Operazione non riuscita. Aggiorna e riprova.",
+    actionFailed: "Annullamento non confermato. Aggiorna per verificare lo stato del lavoro.",
     unknownSource: "Elaborazione",
     completed: "Completata",
     failed: "Non riuscita",
@@ -254,7 +254,7 @@ const it = {
     heroGuidanceTitle: 'Private intelligence workspace',
     heroGuidanceDesc: 'Qui vedi stato, azioni, decisioni, rischi e digest del periodo. ClosedRoom usa solo insight già salvati sul dispositivo.',
     rangeHelper: 'Il periodo governa riepilogo, azioni, decisioni, rischi e lista meeting.',
-    btnRecord: 'Registra meeting',
+    btnRecord: 'Registra riunione',
     btnImport: 'Importa audio',
     searchPlaceholder: 'Cerca meeting, progetto o testo',
     statPeriodMeetings: 'Meeting nel periodo',
@@ -698,6 +698,7 @@ const it = {
     copyFailed: 'Copia fallita'
   },
   analysis: {
+    analyzeFile: 'Analizza file',
     title: 'Analisi',
     panelTitle: 'Analisi del Testo',
     panelDesc: 'Genera riassunti, individua temi principali ed estrai action items dalle tue trascrizioni.',
@@ -1052,7 +1053,6 @@ const it = {
     bannerTour: 'Avvia tour',
     emptyTitle: 'Benvenuto in ClosedRoom',
     emptyDesc: 'Registra il tuo primo meeting o esplora le funzionalità con dati di esempio.',
-    emptyCta: 'Registra meeting',
     emptyCtaDemo: 'Esplora con dati demo',
     viewAll: 'Vedi tutti',
     viewAllActions: 'Vedi tutte le azioni →',

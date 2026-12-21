@@ -364,24 +364,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const visualResultAvailable = meeting?.transcription?.stats?.visual_intelligence?.version === 2;
   const savedScreenshotCount = screenshots.length;
   const availableScreenshotCount = screenshots.filter((item) => item.available).length;
-  const keyMomentContexts = useMemo(
-    () => new Map(
-      screenshots.map((shot) => [
-        shot.screenshot_id,
-        keyMomentContext(shot, meeting?.transcription?.segments),
-      ]),
-    ),
-    [screenshots, meeting?.transcription?.segments],
-  );
   const screenshotById = useMemo(
     () => new Map(screenshots.map((shot) => [shot.screenshot_id, shot])),
     [screenshots],
   );
   const selectedScreenshot = selectedScreenshotKey?.meetingId === recordingId
     ? screenshotById.get(selectedScreenshotKey.id) || null
-    : null;
-  const selectedKeyMomentContext = selectedScreenshot
-    ? keyMomentContexts.get(selectedScreenshot.screenshot_id)
     : null;
   const visualEvidenceCount = visualFrameCount + availableScreenshotCount;
   const { data: visualData, loading: visualLoading, error: visualError } = useVisualIntelligence(
@@ -424,9 +412,19 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     });
     return items.sort((left, right) => left.sortTime - right.sortTime || left.shot.sequence - right.shot.sequence);
   }, [screenshotById, screenshotGroups, screenshots]);
-  const visibleKeyMoments = showAllScreenshots
+  const visibleKeyMoments = useMemo(() => showAllScreenshots
     ? screenshots.map((shot) => ({ shot, group: null as VisualManualScreenshotGroup | null, sortTime: shot.timestamp }))
-    : collapsedKeyMoments.slice(0, 6);
+    : collapsedKeyMoments.slice(0, 6), [showAllScreenshots, screenshots, collapsedKeyMoments]);
+  // Derive text only for visible cards. A marker can still open a hidden capture directly.
+  const keyMomentContexts = useMemo(() => new Map(
+    visibleKeyMoments.map(({ shot }) => [
+      shot.screenshot_id, keyMomentContext(shot, meeting?.transcription?.segments),
+    ]),
+  ), [visibleKeyMoments, meeting?.transcription?.segments]);
+  const selectedKeyMomentContext = useMemo(() => selectedScreenshot
+    ? keyMomentContexts.get(selectedScreenshot.screenshot_id)
+      ?? keyMomentContext(selectedScreenshot, meeting?.transcription?.segments)
+    : null, [keyMomentContexts, selectedScreenshot, meeting?.transcription?.segments]);
   const visibleOriginalCount = visibleKeyMoments.reduce(
     (count, item) => count + (item.group?.screenshot_ids.length || 1),
     0,
@@ -1121,7 +1119,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 </form>
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
-                  <h2 className="min-w-0 truncate text-2xl font-bold tracking-tight text-text-primary">{title}</h2>
+                  <h1 className="min-w-0 truncate text-2xl font-bold tracking-tight text-text-primary">{title}</h1>
                   {!demoMode && (
                     <button type="button" disabled={isBusy}
                       onClick={() => { setEditedTitle(meeting.recording.title || ''); setEditingTitle(true); }}
@@ -1448,7 +1446,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
           </div>
         )}
 
-        <main className="flex flex-col gap-5 w-full">
+        <div className="flex flex-col gap-5 w-full">
           <div
             ref={tabListRef}
             className="flex border border-border-subtle bg-bg-surface/30 p-1 rounded-xl gap-1"
@@ -1946,7 +1944,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               error={visualError}
             />
           )}
-        </main>
+        </div>
         {showAnalysisOutcomeFirst && sourcesGallery}
       </div>
 

@@ -335,8 +335,7 @@
 
 .workspace-content[data-workspace-page="meeting"] > div,
 .workspace-content[data-workspace-page="home"] > div,
-.workspace-content[data-workspace-page="projects"] > div,
-.workspace-content[data-workspace-page="projects"] > main {
+.workspace-content[data-workspace-page="projects"] > div {
   width: 100%;
 }
 
@@ -411,15 +410,14 @@
   letter-spacing: -0.035em;
 }
 
-.workspace-content h2 {
+.workspace-content :is(h1, h2) {
   letter-spacing: -0.02em;
 }
 
-/* A page title and its supporting line share one reading order, regardless
-   of whether the page uses h1 or h2 under the application heading. */
+/* A page title and its supporting line share one reading order. */
 .workspace-content :is([data-meetings-page], [data-activities-page], [data-document-results]) > header h1,
-.workspace-content[data-workspace-page="settings"] > div > header h2,
-.workspace-content [data-tour="project-situation"] h2 {
+.workspace-content[data-workspace-page="settings"] > div > header h1,
+.workspace-content [data-tour="project-situation"] h1 {
   min-width: 0;
   font-size: clamp(1.25rem, 1.75vw, 1.5rem);
   line-height: 1.25;
@@ -618,8 +616,9 @@
   }
 
   .workspace-activity-trigger {
-    position: relative;
-    width: 38px;
+    min-width: 38px;
+    width: auto;
+    gap: 3px;
     min-height: 36px;
     justify-content: center;
     padding: 0;
@@ -629,11 +628,15 @@
     display: none;
   }
 
+  /* Keep the queue count in flow so it never covers Settings. */
   .workspace-activity-count {
-    position: absolute;
     margin: 0;
-    top: -4px;
-    left: 27px;
+    padding: 1px 4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .workspace-activity-count > span {
+    display: none;
   }
 
   .workspace-settings-trigger {

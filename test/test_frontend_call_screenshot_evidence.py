@@ -91,7 +91,10 @@ class FrontendCallScreenshotEvidenceContractTests(unittest.TestCase):
         self.assertIn('data-screenshot-undo="true"', self.controls)
 
     def test_transcript_keeps_asr_segments_immutable_and_anchors_screenshot_by_time(self) -> None:
-        self.assertIn("segment.start <= shot.timestamp && shot.timestamp <= segment.end", self.transcript)
+        self.assertIn("placeMarkers(orderedSegments, screenshots,", self.transcript)
+        placement = TRANSCRIPT.with_name("placeMarkers.ts").read_text(encoding="utf-8")
+        self.assertIn("orderedSegments[cursor].start <= marker.timestamp", placement)
+        self.assertIn("stack[stack.length - 1].end < marker.timestamp", placement)
         self.assertIn("screenshotPlacement.anchored.get(seg.id)", self.transcript)
         self.assertIn("data-screenshot-id={shot.screenshot_id}", self.transcript)
         self.assertIn("renderHighlightedText(seg.text, seg.id)", self.transcript)

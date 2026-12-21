@@ -63,7 +63,10 @@ class FrontendMeetingMomentNotesContractTests(unittest.TestCase):
         self.assertIn("onSave={() => void handleSaveNote()}", self.overlay)
 
     def test_meeting_projects_notes_by_timestamp_without_mutating_asr_segments(self) -> None:
-        self.assertIn("segment.start <= note.timestamp && note.timestamp <= segment.end", self.transcript)
+        self.assertIn("placeMarkers(orderedSegments, notes,", self.transcript)
+        placement = TRANSCRIPT.with_name("placeMarkers.ts").read_text(encoding="utf-8")
+        self.assertIn("orderedSegments[cursor].start <= marker.timestamp", placement)
+        self.assertIn("stack[stack.length - 1].end < marker.timestamp", placement)
         self.assertIn("notePlacement.anchored.get(seg.id)", self.transcript)
         self.assertIn("data-user-note-id={note.note_id}", self.transcript)
         self.assertIn("onTimestampClick?.(note.timestamp)", self.transcript)
