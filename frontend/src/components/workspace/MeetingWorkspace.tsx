@@ -292,6 +292,7 @@ export function MeetingCard({
                 <div className="flex min-w-0 items-center gap-2 group/title">
                   <button
                     type="button"
+                    data-return-row="today"
                     onClick={onOpen}
                     className="truncate text-left text-sm font-semibold text-text-primary transition-colors hover:text-accent focus-visible:outline-none focus-visible:underline"
                     title={lang === 'it' ? 'Apri meeting' : 'Open meeting'}

@@ -7,6 +7,8 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 
 interface Props {
+  filter: string;
+  onFilter: (value: string) => void;
   route: string | null;
   navigateTo: (page: string, detail?: string | null) => void;
 }
@@ -16,7 +18,7 @@ function resultBody(run: AnalysisRun) {
   return values.find((value): value is string => typeof value === 'string' && !!value.trim());
 }
 
-export default function DocumentResults({ route, navigateTo }: Props) {
+export default function DocumentResults({ route, navigateTo, filter, onFilter }: Props) {
   const { t, lang } = useTranslation();
   const it = lang === 'it';
   const fromActivities = route?.startsWith('run/');
@@ -57,6 +59,9 @@ export default function DocumentResults({ route, navigateTo }: Props) {
     if (['queued', 'running', 'cancelling', 'waiting_for_service', 'retrying'].includes(status)) return t(`meetingProgress.${status}`);
     return it ? 'Stato non disponibile' : 'Status unavailable';
   };
+  const query = filter.trim().toLocaleLowerCase(lang);
+  const visible = results?.filter(item => title(item).toLocaleLowerCase(lang).includes(query));
+  const filterLabel = it ? 'Filtra per titolo' : 'Filter by title';
   const documents = it ? 'Documenti' : 'Documents';
   return <section className="mx-auto max-w-4xl space-y-6" data-document-results>
     {route ? <Button variant="ghost" onClick={() => navigateTo(fromActivities ? 'activities' : 'analysis')}>
@@ -90,7 +95,11 @@ export default function DocumentResults({ route, navigateTo }: Props) {
     ) : <>
       <p className="text-sm text-text-secondary">{it ? 'Analisi recenti di file indipendenti dalle riunioni.' : 'Recent analyses of files outside meetings.'}</p>
       {results.length === 0 && <p>{it ? 'Analizza un file per iniziare.' : 'Analyze a file to get started.'}</p>}
-      <ul className="divide-y divide-border-subtle">{results.map(item =>
+      {results.length > 0 && <input type="search" aria-label={filterLabel} placeholder={filterLabel}
+        className="w-full rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-sm focus-visible:outline-accent"
+        value={filter} onChange={event => onFilter(event.target.value)} />}
+      {results.length > 0 && !visible?.length && <p role="status">{it ? 'Nessun titolo corrispondente.' : 'No matching titles.'}</p>}
+      <ul className="divide-y divide-border-subtle">{visible?.map(item =>
         <li key={item.id}>
           <button type="button" className="flex w-full items-center gap-4 rounded-lg p-4 text-left hover:bg-bg-hover focus-visible:outline-accent"
             onClick={() => navigateTo('analysis', `document/${item.id}`)}>

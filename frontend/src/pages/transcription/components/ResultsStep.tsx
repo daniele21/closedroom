@@ -397,12 +397,14 @@ export default function ResultsStep({
               </div>
             )}
 
-            {resultTab === 'text' && (
+            {resultTab === 'text' && (transcriptionResult.segments?.length ? (
               <FullTextView
-                segments={transcriptionResult.segments || []}
+                segments={transcriptionResult.segments}
                 speakerMappings={speakerMappings}
               />
-            )}
+            ) : (
+              <p className="whitespace-pre-wrap break-words">{transcriptionResult.text}</p>
+            ))}
 
             {resultTab === 'segments' && transcriptionResult.segments && (
               <TranscriptTextView

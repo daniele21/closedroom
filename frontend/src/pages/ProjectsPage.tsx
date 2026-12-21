@@ -1,3 +1,4 @@
+import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -14,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { ApiClient, Project, ProjectItem, Recording } from '../api/apiClient';
-import { NEW_RECORDING_PROJECT_STORAGE_KEY } from '../api/config';
 import { getDemoProjects } from '../features/demo/demoData';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
@@ -56,6 +56,7 @@ function limitText(value: string, max = 150): string {
 }
 
 interface ProjectsPageProps {
+  onProjectChange: (name: string) => void;
   navigateTo: (page: string, detail?: string | null) => void;
   demoMode?: boolean;
 }
@@ -93,7 +94,7 @@ function restoreProjectView(): { name: string; range: TimeRangeState; query: str
   }
 }
 
-export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsPageProps) {
+export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = false }: ProjectsPageProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
@@ -215,6 +216,14 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
     [projects, selectedProjectName]
   );
 
+  // Expose only the visible, assigned project while this page is mounted.
+  const recordingProject = !loading && !demoMode && selectedProject && !selectedProject.is_unassigned
+    ? selectedProject.name : '';
+  useEffect(() => {
+    onProjectChange(recordingProject);
+    return () => onProjectChange('');
+  }, [onProjectChange, recordingProject]);
+
   const resolvedProjectRange = useMemo(() => resolveTimeRange(projectRange), [projectRange]);
   const projectRangeLabel = useMemo(() => formatTimeRangeLabel(projectRange, lang), [projectRange, lang]);
 
@@ -312,11 +321,11 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
       showToast(t('dashboard.toastDemoNoRecord'), 'info');
       return;
     }
-    if (selectedProject && !selectedProject.is_unassigned) {
-      sessionStorage.setItem(NEW_RECORDING_PROJECT_STORAGE_KEY, selectedProject.name);
-    }
     navigateTo('recording');
   };
+
+  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading, demoMode);
+  const { remember } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading, demoMode);
 
   if (loading) {
     return (
@@ -494,7 +503,7 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
                   onSaveRename={() => handleSaveRename(item.recording)}
                   onCancelRename={() => setEditingRecordingId(null)}
                   onAssignProject={() => handleAssignProject(item.recording)}
-                  onOpen={() => navigateTo('meeting', item.recording.id)}
+                  onOpen={() => { remember(item.recording.id); navigateTo('meeting', item.recording.id); }}
                   demoMode={demoMode}
                 />
               ))}
@@ -528,7 +537,15 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
                 <div key={item.id} className="rounded-xl border border-border-subtle bg-bg-glass p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-text-muted">
                     <span>{item.title}</span>
-                    <span>{item.sourceTitle}</span>
+                    <button
+                      type="button"
+                      data-return-row="digest"
+                      className="text-accent hover:underline focus-visible:ring-2 focus-visible:ring-border-focus"
+                      aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${item.sourceTitle}`}
+                      onClick={() => { rememberDigest(item.sourceId); navigateTo('meeting', item.sourceId); }}
+                    >
+                      {item.sourceTitle}
+                    </button>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">{limitText(item.text, 220)}</p>
                 </div>
@@ -712,7 +729,7 @@ function ProjectTimelineItem({
         {projectItemHasAnalysis(item) && <Sparkles className="h-4 w-4 text-accent" />}
       </div>
       <div className="flex flex-wrap gap-2 lg:justify-end">
-        <Button size="sm" onClick={onOpen} aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${recordingTitle(item.recording)}`}>
+        <Button size="sm" data-return-row="project" onClick={onOpen} aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${recordingTitle(item.recording)}`}>
           {lang === 'it' ? 'Apri' : 'Open'}
         </Button>
         {!demoMode && (

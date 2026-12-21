@@ -3,6 +3,7 @@ import { ApiClient, ASRTrackProgress, Recording, Transcription, VisualProcessing
 import { DEFAULTS } from '../api/config';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
+import { readOrigin } from '../utils/workspaceOrigin';
 import SourceStep from './transcription/components/SourceStep';
 import ConfigureStep from './transcription/components/ConfigureStep';
 import ProcessingStep from './transcription/components/ProcessingStep';
@@ -692,20 +693,25 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
 
   if (demoMode) return <TourTranscriptionResult />;
 
+  const origin = readOrigin(window.history.state);
+  const originLabel = origin === 'analysis' ? (lang === 'it' ? 'Documenti' : 'Documents') : t(`nav.${origin}`);
+  const leaveSource = () => navigateTo(recordingRoute ? 'meeting' : origin, recordingRoute?.recordingId);
+
   return (
     <div className="flex flex-col gap-6">
-      {recordingRoute && !isProcessing && (
+      {!isProcessing && !isMerging && (
         <button
           type="button"
           className="self-start rounded-lg px-3 py-2 text-sm font-medium text-text-secondary hover:bg-bg-hover"
-          onClick={() => navigateTo('meeting', recordingRoute.recordingId)}
+          onClick={leaveSource}
+          data-source-back
         >
-          ‹ {lang === 'it' ? 'Torna al meeting' : 'Back to meeting'}
+          ‹ {recordingRoute ? (lang === 'it' ? 'Torna al meeting' : 'Back to meeting') : originLabel}
         </button>
       )}
       {loadingSource && <p role="status">{lang === 'it' ? 'Caricamento…' : 'Loading…'}</p>}
       {/* Stepper progress indicator */}
-      <nav className="flex items-center justify-center p-2 select-none border border-border-subtle bg-bg-elevated/20 rounded-full max-w-xl mx-auto w-full">
+      <nav className="flex flex-wrap items-center justify-center p-2 select-none border border-border-subtle bg-bg-elevated/20 rounded-full max-w-xl mx-auto w-full">
         <button
           disabled={isProcessing || loadingSource}
           onClick={() => step !== 'upload' && goToUploadStep()}
@@ -714,9 +720,9 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
           }`}
         >
           <span className="w-5 h-5 rounded-full border border-current flex items-center justify-center text-[10px]">1</span>
-          <span>Sorgente</span>
+          <span>{lang === 'it' ? 'Sorgente' : 'Source'}</span>
         </button>
-        <div className="w-8 h-[2px] bg-border-subtle mx-2"></div>
+        <div className="hidden sm:block w-8 h-[2px] bg-border-subtle mx-2"></div>
         <button
           onClick={() => step === 'results' && setStep('transcribe')}
           disabled={!selectedFile || isProcessing}
@@ -725,9 +731,9 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
           }`}
         >
           <span className="w-5 h-5 rounded-full border border-current flex items-center justify-center text-[10px]">2</span>
-          <span>Configura</span>
+          <span>{lang === 'it' ? 'Configura' : 'Configure'}</span>
         </button>
-        <div className="w-8 h-[2px] bg-border-subtle mx-2"></div>
+        <div className="hidden sm:block w-8 h-[2px] bg-border-subtle mx-2"></div>
         <button
           disabled={!transcriptionResult || isProcessing}
           onClick={() => setStep('results')}
@@ -736,7 +742,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
           }`}
         >
           <span className="w-5 h-5 rounded-full border border-current flex items-center justify-center text-[10px]">3</span>
-          <span>Risultato</span>
+          <span>{lang === 'it' ? 'Risultato' : 'Result'}</span>
         </button>
       </nav>
 
@@ -760,6 +766,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
             handleSelectAudioFile(file);
           }}
           fileInputRef={fileInputRef}
+          onCancel={leaveSource}
           onMerge={handleMergeTranscriptions}
           isMerging={isMerging}
           onSelectTranscription={selectTranscription}

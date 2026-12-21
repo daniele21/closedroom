@@ -79,7 +79,10 @@ class FrontendTranscriptionWorkflowTests(unittest.TestCase):
         self.assertIn("if (detailPath === 'import-audio') return 'file'", helper)
         self.assertIn("if (detailPath === 'merge-audio') return 'merge'", helper)
         self.assertIn("setSourceMode(source);", page)
-        self.assertIn("onClick={() => navigateTo('meeting', recordingRoute.recordingId)}", page)
+        self.assertIn("navigateTo(recordingRoute ? 'meeting' : origin, recordingRoute?.recordingId)", page)
+        self.assertIn("const origin = readOrigin(window.history.state)", page)
+        self.assertIn("onClick={leaveSource}", page)
+        self.assertIn("onCancel={leaveSource}", page)
 
     def test_canonical_redirect_preserves_merged_and_orphaned_results(self) -> None:
         page = (ROOT / "frontend/src/pages/TranscriptionPage.tsx").read_text(encoding="utf-8")

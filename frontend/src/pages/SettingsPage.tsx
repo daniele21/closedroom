@@ -56,7 +56,7 @@ function meetingDeliveryLabel(state: string, lang: string): string {
   return (lang === 'it' ? it : en)[state] ?? state;
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
@@ -435,6 +435,9 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <header className="border-b border-border-subtle pb-3">
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onReturn} data-settings-return>
+          {lang === 'it' ? '← Indietro' : '← Back'}
+        </Button>
         <h2 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h2>
         <p className="mt-1 text-sm text-text-secondary">
           {lang === 'it'

@@ -1,3 +1,4 @@
+import { useMeetingListReturn } from '../../hooks/useMeetingListReturn';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, LoaderCircle, Search, X } from 'lucide-react';
 
@@ -65,6 +66,14 @@ export function MeetingArchiveExplorer({
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const surface = fullPage ? 'library' : 'quick';
+  const { remember, cancelReturn, returnPage } = useMeetingListReturn(surface, items.map(item => item.id), open && !loading, Boolean(demoMeetings));
+  const restoreThrough = useRef(returnPage);
+  const changeFilter = () => {
+    // Typing or changing scope while pages reload must not steal focus back.
+    restoreThrough.current = 1;
+    cancelReturn();
+  };
   const generationRef = useRef(0);
   const previousQueryRef = useRef(query);
 
@@ -105,16 +114,32 @@ export function MeetingArchiveExplorer({
               )
             : source;
           if (generation !== generationRef.current) return;
-          setItems(filtered.slice(0, PAGE_SIZE));
+          const restoredPage = Math.max(1, Math.min(restoreThrough.current, Math.ceil(filtered.length / PAGE_SIZE)));
+          restoreThrough.current = 1;
+          setItems(filtered.slice(0, restoredPage * PAGE_SIZE));
           setTotal(filtered.length);
-          setPage(1);
-          setHasMore(filtered.length > PAGE_SIZE);
+          setPage(restoredPage);
+          setHasMore(filtered.length > restoredPage * PAGE_SIZE);
           return;
         }
 
-        const response = await searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived);
+        let response = await searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived);
         if (generation !== generationRef.current) return;
-        setItems(response.items);
+        // Replay only the previously opened pages, respecting cancellation and a shrinking archive.
+        const restored = new Map(response.items.map(item => [item.id, item]));
+        for (let next = 2; next <= restoreThrough.current && response.has_more; next++) {
+          try {
+            response = await searchMeetingArchive(query, next, PAGE_SIZE, controller.signal, showArchived);
+          } catch (err) {
+            if (controller.signal.aborted || generation !== generationRef.current) return;
+            setLoadMoreError(err instanceof Error ? err.message : String(err));
+            break;
+          }
+          if (generation !== generationRef.current) return;
+          for (const item of response.items) restored.set(item.id, item);
+        }
+        restoreThrough.current = 1;
+        setItems([...restored.values()]);
         setTotal(response.total);
         setPage(response.page);
         setHasMore(response.has_more);
@@ -182,7 +207,7 @@ export function MeetingArchiveExplorer({
         <div className="flex gap-2 border-b border-border-subtle px-4 py-2" role="group" aria-label={lang === 'it' ? 'Libreria meeting' : 'Meeting library'}>
           <button
             type="button"
-            onClick={() => setShowArchived(false)}
+            onClick={() => { if (showArchived) changeFilter(); setShowArchived(false); }}
             aria-pressed={!showArchived}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${!showArchived ? 'bg-bg-hover text-text-primary' : 'text-text-muted hover:text-text-primary'}`}
           >
@@ -190,7 +215,7 @@ export function MeetingArchiveExplorer({
           </button>
           <button
             type="button"
-            onClick={() => setShowArchived(true)}
+            onClick={() => { if (!showArchived) changeFilter(); setShowArchived(true); }}
             aria-pressed={showArchived}
             data-archived-meetings="true"
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${showArchived ? 'bg-bg-hover text-text-primary' : 'text-text-muted hover:text-text-primary'}`}
@@ -208,14 +233,14 @@ export function MeetingArchiveExplorer({
             autoFocus={!fullPage}
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { changeFilter(); setQuery(event.target.value); }}
             placeholder={lang === 'it' ? 'Cerca meeting…' : 'Search meetings…'}
             className="w-full bg-transparent text-base text-text-primary outline-none placeholder:text-text-muted"
           />
           {query && (
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => { changeFilter(); setQuery(''); }}
               aria-label={lang === 'it' ? 'Azzera ricerca' : 'Clear search'}
               className="rounded-lg p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
             >
@@ -257,8 +282,10 @@ export function MeetingArchiveExplorer({
               {items.map((meeting) => (
                 <button
                   key={meeting.id}
+                  data-return-row={surface}
                   type="button"
                   onClick={() => {
+                    remember(meeting.id, page);
                     onOpenMeeting(meeting.id);
                     onOpenChange?.(false);
                   }}

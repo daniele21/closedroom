@@ -1,3 +1,4 @@
+import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
 /**
  * DashboardPage.tsx
  * Main "Today" view — progressive disclosure layout.
@@ -314,6 +315,8 @@ export default function DashboardPage({
     }
   };
 
+  const { remember } = useMeetingListReturn('today', periodMeetings.slice(0, 3).map(entry => entry.id), !loading, demoMode);
+
   if (loading) {
     return (
       <div className="py-16">
@@ -531,7 +534,7 @@ export default function DashboardPage({
                     key={meeting.id}
                     meeting={meeting}
                     lang={lang}
-                    onOpen={() => navigateTo('meeting', meeting.id)}
+                    onOpen={() => { remember(meeting.id); navigateTo('meeting', meeting.id); }}
                     onTranscribe={() => navigateTo('transcription', recordingTranscriptionRoute(meeting.recording.id))}
                     isEditing={editingRecordingId === meeting.recording.id}
                     editTitleValue={editTitleValue}

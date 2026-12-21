@@ -14,7 +14,6 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ApiClient, CaptureWindow, Recording } from '../api/apiClient';
-import { NEW_RECORDING_PROJECT_STORAGE_KEY } from '../api/config';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
 import { capturePermissionFailureMessage, getNativeCaptureUnavailableMessage } from '../utils/capturePermissionMessages';
@@ -27,14 +26,16 @@ import { Select } from '../components/ui/Select';
 interface NewRecordingPageProps {
   navigateTo: (page: string, detail?: string | null) => void;
   autoStartToken?: string;
+  initialProject: string;
+  onCancel: () => void;
 }
 
-export default function NewRecordingPage({ navigateTo, autoStartToken }: NewRecordingPageProps) {
+export default function NewRecordingPage({ navigateTo, autoStartToken, initialProject, onCancel }: NewRecordingPageProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
   const [title, setTitle] = useState('');
-  const [projectName, setProjectName] = useState('');
+  const [projectName, setProjectName] = useState(initialProject);
   const [sourceMode, setSourceMode] = useState<'both' | 'mic_only' | 'pc_only'>('both');
   const [recordingsDir, setRecordingsDir] = useState('');
   const [storageConfigured, setStorageConfigured] = useState(false);
@@ -82,14 +83,6 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
     { value: 'mic_only', label: t('recording.captureModeMicOnly') },
     { value: 'pc_only', label: t('recording.captureModeComputerOnly') },
   ] as const;
-
-  useEffect(() => {
-    const projectFromWorkspace = sessionStorage.getItem(NEW_RECORDING_PROJECT_STORAGE_KEY);
-    if (projectFromWorkspace) {
-      setProjectName(projectFromWorkspace);
-      sessionStorage.removeItem(NEW_RECORDING_PROJECT_STORAGE_KEY);
-    }
-  }, []);
 
   // Storage readiness is required to start recording; the optional project
   // suggestions must never delay it. Keep these requests independent.
@@ -496,6 +489,11 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
                     ? (lang === 'it' ? 'Avvio registrazione…' : 'Starting recording…')
                     : t('recording.btnStart')}
               </Button>
+              {!recordingFlowLocked && !autoStartToken && (
+                <Button type="button" size="lg" variant="secondary" onClick={onCancel} className="min-h-12">
+                  {lang === 'it' ? 'Annulla' : 'Cancel'}
+                </Button>
+              )}
               {recorder.isWaitingForAi && (
                 <Button
                   type="button"

@@ -55,6 +55,7 @@ function MainApp() {
   const [brandLogoFailed, setBrandLogoFailed] = useState(false);
   const [routeDetail, setRouteDetail] = useState<string | null>(null);
   const meetingOriginRef = useRef<WorkspaceOrigin>('meetings');
+  const [projectContext, setProjectContext] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [restoreSearch, setRestoreSearch] = useState(false);
   const [tourStep, setTourStep] = useState<TourStepId | null>(null);
@@ -88,16 +89,22 @@ function MainApp() {
     if (window.location.hash === target) return;
     const history = window.history;
     if (fromSearch) history.replaceState({ ...history.state, reopenSearch: true }, '');
-    const returning = activePage === 'meeting' && route === meetingOriginRef.current && !detail;
+    const returning = (activePage === 'meeting' || activePage === 'recording' || (activePage === 'analysis' && routeDetail?.startsWith('run/'))) && route === meetingOriginRef.current && !detail;
     if (returning && history.state?.directOrigin === route) {
       history.back();
       return;
     }
     const origin = nextOrigin(activePage, meetingOriginRef.current);
-    const directOrigin = route === 'meeting' && activePage === origin && !routeDetail ? origin : undefined;
+    const fromOrigin = activePage === origin && !routeDetail;
+    const activityResult = activePage === 'activities' && route === 'analysis' && detail?.startsWith('run/');
+    const directOrigin = fromOrigin && (activityResult || route === 'meeting' || (route === 'recording' && !detail)) ? origin : undefined;
     const redirect = activePage === 'transcription' && route === 'meeting'
       && !parseRecordingTranscriptionRoute(routeDetail) && !transcriptionSourceForPath(routeDetail);
-    if (redirect) history.replaceState({ origin }, '', target);
+    // Replace completed setup so Back cannot reopen the form or replay a native intent.
+    if (activePage === 'recording' && route === 'meeting') {
+      history.replaceState({ origin, directOrigin: history.state?.directOrigin }, '', target);
+    } else if (redirect) history.replaceState({ origin }, '', target);
+    else if (route === 'settings' && activePage !== 'recording') history.pushState({ origin, settingsReturn: true }, '', target);
     else history.pushState({ origin, directOrigin }, '', target);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     if (tourStep === 'today-to-projects' && route === 'projects') {
@@ -109,6 +116,8 @@ function MainApp() {
   const activateDemo = async () => {
     try {
       await ApiClient.populateMockData(lang);
+      // A demo reload may remember a list destination, never a private detail or capture token.
+      sessionStorage.setItem('demoReturnPage', nextOrigin(activePage, meetingOriginRef.current));
       setDemoMode(true);
       localStorage.setItem('demoMode', 'true');
       showToast(t('help.mockDataSuccess'), 'success');
@@ -125,7 +134,12 @@ function MainApp() {
       setDemoMode(false);
       localStorage.setItem('demoMode', 'false');
       showToast(t('common.exitDemoSuccess'), 'info');
-      navigateTo('home');
+      const origin = readOrigin({ origin: sessionStorage.getItem('demoReturnPage') || 'home' });
+      sessionStorage.removeItem('demoReturnPage');
+      const destination = new URL(window.location.href);
+      destination.searchParams.delete('demo');
+      destination.hash = origin;
+      window.history.replaceState(null, '', destination);
       window.location.reload();
     } catch (err: any) {
       showToast(err.message || 'Error clearing mock data', 'error');
@@ -336,16 +350,21 @@ function MainApp() {
         if (isDemoActive) return <TourRecordingMock />;
         return <NewRecordingPage
           navigateTo={navigateTo}
+          initialProject={routeDetail ? '' : projectContext}
+          onCancel={() => navigateTo(meetingOriginRef.current)}
           autoStartToken={routeDetail?.startsWith('auto/') ? routeDetail.slice(5) : undefined}
         />;
       case 'transcription':
         return <TranscriptionPage detailPath={routeDetail} navigateTo={navigateTo} demoMode={isDemoActive} />;
       case 'projects':
-        return <ProjectsPage navigateTo={navigateTo} demoMode={isDemoActive} />;
+        return <ProjectsPage onProjectChange={setProjectContext} navigateTo={navigateTo} demoMode={isDemoActive} />;
       case 'analysis':
         return <AnalysisPage detailId={routeDetail} navigateTo={navigateTo} demoMode={isDemoActive} />;
       case 'settings':
-        return <SettingsPage />;
+        return <SettingsPage onReturn={() => {
+          if (window.history.state?.settingsReturn) window.history.back();
+          else navigateTo('home');
+        }} />;
       default:
         return (
           <DashboardPage
@@ -427,7 +446,7 @@ function MainApp() {
                 <span>{lang === 'it' ? 'Nuovo' : 'New'}</span>
               </Button>
             </DialogTrigger>
-            <NewItemDialog navigate={(page, detail) => { setCreateOpen(false); navigateTo(page, detail); }} />
+            <NewItemDialog project={projectContext} navigate={(page, detail) => { setCreateOpen(false); navigateTo(page, detail); }} />
           </Dialog>
 
           <nav className="workspace-primary-nav" aria-label={t('header.subtitle')}>

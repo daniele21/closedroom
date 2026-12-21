@@ -32,6 +32,18 @@ class ProjectContextTests(unittest.TestCase):
         self.assertIn("data.query.slice(0, 200)", page)
         self.assertIn("data.showAll === true", page)
 
+    def test_recording_uses_only_visible_project_without_persisting_a_pending_choice(self) -> None:
+        app = (ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
+        page = PROJECTS.read_text(encoding="utf-8")
+        recording = (PROJECTS.parent / "NewRecordingPage.tsx").read_text(encoding="utf-8")
+        self.assertIn("!selectedProject.is_unassigned", page)
+        self.assertIn("return () => onProjectChange('')", page)
+        self.assertIn("<NewItemDialog project={projectContext}", app)
+        self.assertIn("initialProject={routeDetail ? '' : projectContext}", app)
+        self.assertIn("useState(initialProject)", recording)
+        self.assertNotIn("NEW_RECORDING_PROJECT_STORAGE_KEY", recording + page)
+        self.assertIn("!recordingFlowLocked && !autoStartToken", recording)
+
     def test_bad_storage_and_stale_selected_project_recover_safely(self) -> None:
         page = PROJECTS.read_text(encoding="utf-8")
         self.assertIn("catch {\n    return fallback;", page)

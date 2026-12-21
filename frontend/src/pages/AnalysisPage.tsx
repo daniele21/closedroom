@@ -47,9 +47,11 @@ interface AnalysisResult {
 }
 
 export default function AnalysisPage({ detailId, navigateTo, demoMode = false }: AnalysisPageProps) {
+  // The query belongs to this workspace visit, never URL, history or storage.
+  const [documentFilter, setDocumentFilter] = useState('');
   if (demoMode) return <TourAnalysisResult />;
   if (!detailId || detailId.startsWith('run/') || detailId.startsWith('document/')) {
-    return <DocumentResults key={detailId} route={detailId} navigateTo={navigateTo} />;
+    return <DocumentResults filter={documentFilter} onFilter={setDocumentFilter} key={detailId} route={detailId} navigateTo={navigateTo} />;
   }
   return <AnalysisEditor key={detailId} detailId={detailId} navigateTo={navigateTo} />;
 }
@@ -339,8 +341,8 @@ function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
       </Button>
       <div className="border-b border-border-subtle pb-3">
         <span className="text-xs font-bold text-accent tracking-widest uppercase">{t('analysis.title')}</span>
-        <h2 className="text-2xl font-bold text-text-primary mt-1">{t('analysis.panelTitle')}</h2>
-        <p className="text-xs text-text-secondary mt-1">{t('analysis.panelDesc')}</p>
+        <h2 className="text-2xl font-bold text-text-primary mt-1">{activeTab === 'import' ? (lang === 'it' ? 'Analizza file' : 'Analyze file') : t('analysis.panelTitle')}</h2>
+        <p className="text-xs text-text-secondary mt-1">{activeTab === 'import' ? t('analysis.fileEffect') : t('analysis.panelDesc')}</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -351,6 +353,7 @@ function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
             <div className="flex bg-bg-surface border border-border-subtle rounded-lg p-0.5 gap-1 w-full select-none text-xs">
               <button
                 type="button"
+                aria-pressed={activeTab === 'history'}
                 onClick={() => setActiveTab('history')}
                 className={`flex-1 py-1.5 rounded-md text-center font-semibold cursor-pointer transition-colors ${
                   activeTab === 'history' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -360,6 +363,7 @@ function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
               </button>
               <button
                 type="button"
+                aria-pressed={activeTab === 'import'}
                 onClick={() => setActiveTab('import')}
                 className={`flex-1 py-1.5 rounded-md text-center font-semibold cursor-pointer transition-colors ${
                   activeTab === 'import' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'

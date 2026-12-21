@@ -23,6 +23,7 @@ interface SourceStepProps {
   selectRecording: (recording: Recording) => void;
   handleSelectAudioFile: (file: File) => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
+  onCancel: () => void;
   onMerge: (ids: string[], title: string) => void;
   isMerging: boolean;
   onSelectTranscription: (tr: Transcription) => void;
@@ -43,6 +44,7 @@ export default function SourceStep({
   selectRecording,
   handleSelectAudioFile,
   fileInputRef,
+  onCancel,
   onMerge,
   isMerging,
   onSelectTranscription,
@@ -157,12 +159,14 @@ export default function SourceStep({
     <div className="flex flex-col gap-6 animate-in fade-in duration-150">
       <div className="border-b border-border-subtle pb-2">
         <span className="text-xs font-bold text-accent tracking-widest uppercase">{t('transcription.sourceEyebrow')}</span>
-        <h2 className="text-xl font-bold mt-1">{t('transcription.sourceHeading')}</h2>
-        <p className="text-xs text-text-secondary mt-1">{t('transcription.sourceBody')}</p>
+        <h2 className="text-xl font-bold mt-1">{sourceMode === 'merge' ? t('transcription.sourceMergeTab') : sourceMode === 'file' ? t('dashboard.btnImport') : t('transcription.sourceHeading')}</h2>
+        <p className="text-xs text-text-secondary mt-1">{sourceMode === 'merge' ? t('transcription.mergeEffect') : sourceMode === 'file' ? t('transcription.fileEffect') : t('transcription.sourceBody')}</p>
       </div>
 
       <div className="flex bg-bg-surface border border-border-subtle rounded-xl p-1 gap-1 max-w-md select-none text-xs">
         <button
+          aria-pressed={sourceMode === 'recordings'}
+          disabled={isMerging}
           onClick={() => setSourceMode('recordings')}
           className={`flex-1 py-2 rounded-lg text-center font-semibold cursor-pointer transition-colors ${
             sourceMode === 'recordings' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -171,6 +175,8 @@ export default function SourceStep({
           {t('transcription.sourceRecordingsTab')}
         </button>
         <button
+          aria-pressed={sourceMode === 'file'}
+          disabled={isMerging}
           onClick={() => setSourceMode('file')}
           className={`flex-1 py-2 rounded-lg text-center font-semibold cursor-pointer transition-colors ${
             sourceMode === 'file' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -179,6 +185,8 @@ export default function SourceStep({
           {t('transcription.sourceFileTab')}
         </button>
         <button
+          aria-pressed={sourceMode === 'merge'}
+          disabled={isMerging}
           onClick={() => setSourceMode('merge')}
           className={`flex-1 py-2 rounded-lg text-center font-semibold cursor-pointer transition-colors ${
             sourceMode === 'merge' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -523,6 +531,7 @@ export default function SourceStep({
                     <input
                       type="checkbox"
                       checked={isSelected}
+                      aria-label={tr.audio_filename || tr.id}
                       onChange={() => {}} // handled by parent div click
                       className="w-4 h-4 rounded border-border-subtle accent-accent shrink-0 cursor-pointer"
                     />
@@ -561,10 +570,7 @@ export default function SourceStep({
           <div className="flex justify-end gap-3 border-t border-border-subtle/40 pt-4">
             <Button
               variant="secondary"
-              onClick={() => {
-                setSelectedIds([]);
-                setSourceMode('recordings');
-              }}
+              onClick={onCancel}
               disabled={isMerging}
             >
               {t('common.cancel')}
@@ -585,13 +591,14 @@ export default function SourceStep({
         <div className="fixed bottom-8 left-1/2 transform -translate-x-1/2 z-40 bg-bg-surface/90 border border-border-focus shadow-2xl rounded-2xl p-4 flex flex-col md:flex-row items-center gap-4 max-w-2xl w-full backdrop-blur-md animate-in slide-in-from-bottom-8 duration-200">
           <div className="flex flex-col flex-1 text-left">
             <span className="text-xs font-bold text-accent uppercase tracking-wider">
-              {lang === 'it' ? 'Unione Rapida Registrazioni' : 'Quick Merge Recordings'}
+              {t('transcription.sourceMergeTab')}
             </span>
             <span className="text-[10px] text-text-muted mt-0.5">
               {lang === 'it'
-                ? `${selectedRecordingIds.length} audio selezionati`
-                : `${selectedRecordingIds.length} audio files selected`}
+                ? `${selectedRecordingIds.length} trascrizioni selezionate`
+                : `${selectedRecordingIds.length} transcripts selected`}
             </span>
+            <span className="text-xs text-text-secondary">{t('transcription.mergeEffect')}</span>
           </div>
           <div className="w-full md:w-64">
             <input

@@ -118,6 +118,7 @@ try {
   await assert(`!!document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)')`, 'meeting return action');
   await evaluate(`document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').click()`);
   await assert(`location.hash === '#activities' && !!document.querySelector('[data-activities-page]')`, 'back preserves activities origin');
+  await assert(`document.activeElement?.closest('[data-activity-id]')?.dataset.activityId === 'first'`, 'focus restored to first');
   jobs = [{ ...fixture('doc', 'completed'), scope_type: 'inline_text', scope_id: 'doc-run' }];
   await refresh();
   await assert(`!!document.querySelector('[data-activity-id="doc"] button')`, 'document activity available');
@@ -126,6 +127,7 @@ try {
   await checkpoint('06a-document-result');
   await evaluate(`document.querySelector('[data-workspace-page="analysis"] section button').click()`);
   await assert(`!!document.querySelector('[data-activities-page]')`, 'document back opens activities');
+  await assert(`document.activeElement?.closest('[data-activity-id]')?.dataset.activityId === 'doc'`, 'focus restored to doc');
   await evaluate(`document.querySelector('[data-tour="new-meeting-btn"]').click()`);
   await assert(`!!document.querySelector('[data-create="import-audio"]')`, 'audio import always available');
   await evaluate(`document.querySelector('[data-create="import-audio"]').click()`);
