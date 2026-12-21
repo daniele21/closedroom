@@ -351,13 +351,9 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   };
 
   const selectTranscription = (tr: Transcription) => {
-    setTranscriptionResult(tr);
-    setStep('results');
-    if (tr.analysis) {
-      setResultTab('analysis');
-    } else {
-      setResultTab('text');
-    }
+    // The merge picker owns compact summaries only. The destination resolves
+    // the canonical meeting or loads a standalone result; never render a
+    // partial summary as if it were the full document.
     navigateTo('transcription', tr.id);
   };
 

@@ -16,7 +16,7 @@ function invalidateMeeting(id?: string | null, drop = false) {
 }
 
 export function invalidateTranscript(id?: string | null, drop = false) {
-  workspaceCache.invalidate(id ? key => key === 'transcript:' + id : 'transcript:', { drop });
+  workspaceCache.invalidate(key => id ? key === 'transcript:' + id || key.startsWith('turns:' + encodeURIComponent(id) + ':') : key.startsWith('transcript:') || key.startsWith('turns:'), { drop });
   // An edit can change the latest applicable analysis. Recording identity is
   // not supplied by every transcript mutation, so conservatively revalidate
   // compact meeting/project projections without duplicating payloads.
@@ -55,7 +55,7 @@ export function observeWorkspaceJob(job: TranscriptionJob, initial = false) {
   else {
     invalidateMeeting(recordingId);
     if (job.type === 'transcription' || job.type === 'meeting_preparation' || job.type === 'diarization') {
-      workspaceCache.invalidate('transcript:');
+      workspaceCache.invalidate(key => key.startsWith('transcript:') || key.startsWith('turns:'));
     }
     invalidateWorkspaceLists();
   }
@@ -90,7 +90,7 @@ export function onWorkspaceMutation(url: string, method: string) {
     if (!action || /^\/(?:capture\/(?:stop|cancel)|control\/stop|stop|finalize|recover|discard|transcriptions|transcription-jobs|analysis|visual-intelligence)(?:\/|$)/.test(action)) {
       const dropped = method === 'DELETE' || action === '/discard';
       invalidateMeeting(id, dropped);
-      if (dropped) workspaceCache.invalidate('transcript:', { drop: true });
+      if (dropped) workspaceCache.invalidate(key => key.startsWith('transcript:') || key.startsWith('turns:'), { drop: true });
       invalidateWorkspaceLists(dropped);
     }
     return;
@@ -100,10 +100,11 @@ export function onWorkspaceMutation(url: string, method: string) {
     const id = decodeURIComponent(meeting[1]);
     const dropped = method === 'DELETE';
     invalidateMeeting(id, dropped);
-    if (dropped) workspaceCache.invalidate('transcript:', { drop: true });
+    if (dropped) workspaceCache.invalidate(key => key.startsWith('transcript:') || key.startsWith('turns:'), { drop: true });
     invalidateWorkspaceLists(dropped);
     return;
   }
+  if (/^\/v1\/transcriptions\/[^/]+\/turns\/(search|locate|contexts)$/.test(path)) return;
   const transcript = /^\/v1\/transcriptions\/([^/]+)(.*)$/.exec(path);
   if (transcript && !transcript[2].endsWith('/auto-link')) {
     if (method === 'DELETE' || transcript[1] === 'merge' || transcript[2] === '/split') {

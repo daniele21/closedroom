@@ -35,7 +35,10 @@ def empty_range(page):
 def transcripts(page):
     items = [dict(id=i, audio_filename=i + '.wav', timestamp='2026-01-01T10:00:00Z',
                   text='Transcript ' + i, segments=[]) for i in ('alpha', 'beta')]
-    page.route('**/v1/transcriptions?*', lambda r: r.fulfill(json={'items': items, 'total': 2}))
+    def list_compact(route):
+        assert 'compact=true' in route.request.url
+        route.fulfill(json={'items': [{k: v for k, v in row.items() if k not in ('text', 'segments')} for row in items], 'total': 2})
+    page.route('**/v1/transcriptions?*', list_compact)
     create(page, 'merge-audio')
     return items
 

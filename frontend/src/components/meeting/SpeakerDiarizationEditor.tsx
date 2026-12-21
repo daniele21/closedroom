@@ -88,8 +88,9 @@ export function SpeakerDiarizationEditor({
     ).map((cluster) => ({
       speaker_cluster: cluster as string, display_name: cluster as string, status: 'unassigned',
     }));
-    const groupCounts = linkedTranscriptTurns(transcription.segments || [], fromMetadata);
-    const sourceLabels = new Set((transcription.source_tracks || []).map((track) => track.label));
+    const groupCounts = transcription.turn_index ? new Map(Object.entries(transcription.turn_index.group_counts))
+      : linkedTranscriptTurns(transcription.segments || [], fromMetadata);
+    const sourceLabels = new Set(transcription.turn_index?.source_track_labels || (transcription.source_tracks || []).map((track) => track.label));
     return fromMetadata.map((item) => {
       const cluster = item.speaker_cluster;
       const group = item.speaker_group || cluster;
@@ -101,7 +102,7 @@ export function SpeakerDiarizationEditor({
         status: item.status, count: groupCounts.get(group) || 0, sourceOnly,
       };
     });
-  }, [mappings, transcription.segments, transcription.source_tracks]);
+  }, [mappings, transcription.segments, transcription.source_tracks, transcription.turn_index]);
 
   // Full-meeting evidence counts are not ASR turn counts. Preserve the raw
   // cluster identity and aggregate by the canonical merged speaker group.
@@ -135,7 +136,7 @@ export function SpeakerDiarizationEditor({
   const confirmed = active.filter((r) => r.status === 'accepted').length;
   const pending = active.length - confirmed;
   const unattributedSources = rows.filter((row) => row.sourceOnly && (
-    row.count > 0 || (transcription.segments || []).some((segment) =>
+    row.count > 0 || transcription.turn_index?.raw_clusters.includes(row.cluster) || (transcription.segments || []).some((segment) =>
       segment.speaker_label === row.cluster || segment.provider_speaker === row.cluster)
   ));
 
@@ -152,7 +153,7 @@ export function SpeakerDiarizationEditor({
     setReview(null);
     setSamples(null);
     setLoadError('');
-    if (!id || !meetingId || readOnly || transcription.merged_sources?.length) return;
+    if (!id || !meetingId || readOnly || (transcription.merged_sources?.length || transcription.turn_index?.is_merged)) return;
     void ApiClient.getSpeakerReview(id).then((data) => {
       if (!cancelled) setReview(data);
     }).catch((e: Error) => {
@@ -206,7 +207,7 @@ export function SpeakerDiarizationEditor({
     try {
       const response = await ApiClient.commitSpeakerReview(id, {
         action: kind, cluster, ...options, expected_fingerprint: review.fingerprint,
-      });
+      }, Boolean(transcription.turn_index));
       if (kind === 'merge' && options.target) setSelectedCluster(options.target);
       if (kind === 'rename') setRenameOpen(false);
       setAction('none');
@@ -237,7 +238,7 @@ export function SpeakerDiarizationEditor({
     setMutationError('');
     playback.stop();
     try {
-      const result = await ApiClient.undoSpeakerReview(id, review.undo.revision_id);
+      const result = await ApiClient.undoSpeakerReview(id, review.undo.revision_id, Boolean(transcription.turn_index));
       setReview(null);
       onUpdated(result.transcription);
       showToast(tr('Ultima modifica annullata', 'Last correction undone'), 'success');
@@ -251,7 +252,7 @@ export function SpeakerDiarizationEditor({
   const reload = async () => {
     if (!id) return;
     try {
-      onUpdated(await ApiClient.getTranscription(id));
+      onUpdated(await ApiClient.getTranscription(id, undefined, Boolean(transcription.turn_index)));
       setMutationError('');
     } catch (error: any) {
       setMutationError(error?.message || tr('Ricaricamento non riuscito', 'Reload failed'));
@@ -272,7 +273,7 @@ export function SpeakerDiarizationEditor({
     try {
       const maxSampleEnd = (samples?.speakers || []).reduce((last, item) =>
         Math.max(last, ...item.samples.map((clip) => clip.end), 0), 0);
-      const lastAsr = (transcription.segments || []).reduce((last, segment) =>
+      const lastAsr = transcription.turn_index?.last_end ?? (transcription.segments || []).reduce((last, segment) =>
         Math.max(last, Number(segment.end) || 0), 0);
       const end = Math.min(28800, Math.max(300, durationSeconds, maxSampleEnd, lastAsr));
       const response = await ApiClient.getSpeakerTimeline(id, 0, end, abort.signal);
@@ -305,7 +306,7 @@ export function SpeakerDiarizationEditor({
   };
 
   const currentSample = sampleList[sampleIndex % Math.max(1, sampleList.length)];
-  const canEdit = !readOnly && !!review && !saving && !transcription.merged_sources?.length;
+  const canEdit = !readOnly && !!review && !saving && !transcription.merged_sources?.length && !transcription.turn_index?.is_merged;
   const showTurnPlayer = playback.state.mode === 'turns';
 
   return (

@@ -79,10 +79,12 @@ export default function SourceStep({
   // Fetch transcriptions when merge tab is active
   useEffect(() => {
     if (sourceMode === 'merge') {
+      const controller = new AbortController();
       const fetchTranscriptions = async () => {
         try {
           setLoadingTranscriptions(true);
-          const data = await ApiClient.listTranscriptions(1, 100);
+          const data = await ApiClient.listTranscriptions(1, 100, true, controller.signal);
+          if (controller.signal.aborted) return;
           setTranscriptions(data.items || []);
           
           const dateStr = new Date().toLocaleString(lang === 'it' ? 'it-IT' : 'en-US', {
@@ -91,12 +93,13 @@ export default function SourceStep({
           } as any);
           setMergeTitle(lang === 'it' ? `Trascrizione Unita - ${dateStr}` : `Merged Transcript - ${dateStr}`);
         } catch (err: any) {
-          showToast(err.message || 'Errore nel caricamento delle trascrizioni', 'error');
+          if (!controller.signal.aborted) showToast(err.message || 'Errore nel caricamento delle trascrizioni', 'error');
         } finally {
-          setLoadingTranscriptions(false);
+          if (!controller.signal.aborted) setLoadingTranscriptions(false);
         }
       };
-      fetchTranscriptions();
+      void fetchTranscriptions();
+      return () => controller.abort();
     }
   }, [sourceMode, lang]);
 

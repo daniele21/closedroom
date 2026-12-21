@@ -754,6 +754,13 @@ def get_speaker_review_timeline(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _speaker_review_response(request: Request, transcription_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    if request.headers.get("x-closedroom-turn-index") != "1":
+        return result
+    from local_asr_server.transcript_turn_index import transcription_projection
+    return {**result, "transcription": transcription_projection(get_services(request.app).catalog, transcription_id)}
+
+
 @router.post("/v1/transcriptions/{transcription_id}/speaker-review/auto-link")
 def auto_link_verified_speakers(transcription_id: str, request: Request):
     """Idempotent local reconciliation; no inference or remote processing.
@@ -761,6 +768,22 @@ def auto_link_verified_speakers(transcription_id: str, request: Request):
     The timeline endpoint's provenance rules remain the sole authority for
     native intervals. Only a verified match can create an undoable revision.
     """
+    if request.headers.get("x-closedroom-turn-index") == "1":
+        from local_asr_server.transcript_turn_index import transcription_projection
+        services = get_services(request.app)
+        try:
+            projection = transcription_projection(services.catalog, transcription_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Transcription not found") from exc
+        if not projection.get("recording_id") or projection.get("merged_sources"):
+            raise HTTPException(status_code=409, detail="Review requires an unmerged saved meeting")
+        info = projection["turn_index"]
+        if services.transcriptions.reviewed_diarization_undo(transcription_id):
+            return {"status": "undo_pending", "linked_segments": 0}
+        if not info["has_timed_text"]:
+            return {"status": "no_timed_text", "linked_segments": 0}
+        if not info["has_verified_diarization"]:
+            return {"status": "no_verified_diarization", "linked_segments": 0}
     services, transcription = _transcription_review_context(
         transcription_id, request.app, require_segments=False,
     )
@@ -791,7 +814,7 @@ def auto_link_verified_speakers(transcription_id: str, request: Request):
             expected_fingerprint=fingerprint(transcription),
             preserve_raw_text=True,
         )
-        return {"status": "linked", "linked_segments": linked, **committed}
+        return _speaker_review_response(request, transcription_id, {"status": "linked", "linked_segments": linked, **committed})
     except (RecordingConflict, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except RecordingNotFound as exc:
@@ -814,12 +837,13 @@ def commit_speaker_review(
             transcription, action=body.action, cluster=body.cluster,
             target=body.target, name=body.name, segment_id=body.segment_id,
         )
-        return services.transcriptions.apply_reviewed_diarization(
+        result = services.transcriptions.apply_reviewed_diarization(
             transcription_id,
             candidate=candidate,
             expected_fingerprint=body.expected_fingerprint,
             preserve_raw_text=True,
         )
+        return _speaker_review_response(request, transcription_id, result)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except FileNotFoundError as exc:
@@ -834,11 +858,12 @@ def undo_speaker_review(
         transcription_id, request.app, require_segments=False,
     )
     try:
-        return {
+        result = {
             "transcription": services.transcriptions.undo_reviewed_diarization(
                 transcription_id, body.revision_id,
             ),
         }
+        return _speaker_review_response(request, transcription_id, result)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -1053,14 +1078,30 @@ def merge_transcriptions(request: Request, body: MergeTranscriptionsRequest):
 
 
 @router.get("/v1/transcriptions")
-def list_transcriptions(request: Request, page: int = 1, limit: int = 10):
-    items, total = get_services(request.app).transcriptions.list(page=page, limit=limit)
+def list_transcriptions(request: Request, page: int = 1, limit: int = 10, compact: bool = False):
+    services = get_services(request.app)
+    if compact:
+        page, limit = max(1, page), max(1, min(200, limit))
+        with services.catalog.connection() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM transcriptions WHERE hidden=0 AND merged_into IS NULL").fetchone()[0]
+            rows = conn.execute("""
+                SELECT id,timestamp,audio_filename,recording_id,model,language,
+                       CASE WHEN json_valid(stats) THEN json_extract(stats,'$.time_total_seconds') END AS duration
+                FROM transcriptions WHERE hidden=0 AND merged_into IS NULL
+                ORDER BY timestamp DESC LIMIT ? OFFSET ?
+            """, (limit, (page-1)*limit)).fetchall()
+        items = [{**dict(row), "stats": {"time_total_seconds": row["duration"]}} for row in rows]
+    else:
+        items, total = services.transcriptions.list(page=page, limit=limit)
     return {"items": items, "total": total, "page": page, "limit": limit}
 
 
 @router.get("/v1/transcriptions/{transcription_id}")
 def get_transcription(transcription_id: str, request: Request):
     try:
+        if request.headers.get("x-closedroom-turn-index") == "1":
+            from local_asr_server.transcript_turn_index import transcription_projection
+            return transcription_projection(get_services(request.app).catalog, transcription_id)
         return get_services(request.app).transcriptions.get(transcription_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Transcription not found")

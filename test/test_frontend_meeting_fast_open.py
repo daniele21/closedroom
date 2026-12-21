@@ -91,7 +91,8 @@ class FrontendMeetingFastOpenContractTests(unittest.TestCase):
 
     def test_absent_timed_segments_do_not_claim_zero_utterances(self) -> None:
         # Rich transcript is a separate read model. Absence is not a zero.
-        self.assertIn("Boolean(meeting.transcription?.segments?.length)", self.source)
+        self.assertIn("turnIndex?.segment_count ?? meeting?.transcription?.segments?.length", self.source)
+        self.assertIn("transcriptReady", self.source)
         self.assertNotIn("meeting.transcription.segments?.length || 0", self.source)
 
     def test_accessory_failures_have_local_retry_state(self) -> None:

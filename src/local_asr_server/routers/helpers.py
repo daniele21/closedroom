@@ -287,8 +287,12 @@ def _compact_analysis_run(run: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
-def _build_meeting(app: FastAPI, recording: dict[str, Any], *, compact: bool = False) -> dict[str, Any]:
-    transcription = get_services(app).transcriptions.find_for_recording(recording["id"])
+def _build_meeting(app: FastAPI, recording: dict[str, Any], *, compact: bool = False, paged: bool = False) -> dict[str, Any]:
+    if paged:
+        from local_asr_server.transcript_turn_index import transcription_projection
+        transcription = transcription_projection(get_services(app).catalog, recording_id=recording["id"])
+    else:
+        transcription = get_services(app).transcriptions.find_for_recording(recording["id"])
     runs = get_services(app).catalog.list_analysis_runs(recording_id=recording["id"], limit=200)
     if transcription:
         transcription_runs = get_services(app).catalog.list_analysis_runs(

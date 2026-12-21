@@ -8,9 +8,9 @@ export UXBUILD="$(mktemp -d)"
 python3 scripts/ux_flows/run_all.py
 ```
 
-Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35). A failed assertion stops its module and fails the aggregate run.
+Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35), and SQLite-backed transcript pagination (36). A failed assertion stops its module and fails the aggregate run.
 
-The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use a real meeting catalog. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
+The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use real meeting data. Journey 36 uses a disposable real SQLite catalog and the actual transcript page router in-process. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
 
 ## Supplemental probes
 
@@ -70,3 +70,25 @@ Provider/worker tests verify Whisper frame counters, Nemotron segment timestamps
 VAD offsets, fallback reset, bounded events and phase-only Speechmatics batch
 status. Synthetic fixtures do not establish native MLX performance or provider
 service availability.
+
+## Server-side meeting transcript pagination
+
+The browser journey runs against the real revisioned SQLite index through the
+FastAPI page/search/location/context handlers, with 6,000 synthetic turns,
+word timings and 200 screenshot markers. It checks global search wrap,
+bounded DOM/page requests, hidden and expanded screenshot context, and
+recovery after a concurrent catalog edit. Install the project Python package
+in the test environment (or set `PYTHONPATH=src`) for these two scripts.
+
+```sh
+python3 scripts/ux_flows/transcript_paging.py
+python3 scripts/ux_flows/transcript_benchmark.py --baseline "$BASEBUILD" --repeats 5 --output "$TOOLS/transcript-cold.json"
+python3 scripts/ux_flows/transcript_benchmark.py --baseline "$BASEBUILD" --repeats 5 --preindexed --output "$TOOLS/transcript-warm.json"
+```
+
+Cold measures include lazy index build; pre-indexed runs build the SQLite
+projection before navigation. The benchmark includes exact JSON response
+bytes and post-GC JS heap, not native RSS or remote-network overhead. Separate
+backend samples include Python allocation peaks, read timings, lazy build
+latency, and SQLite allocated-page growth. Global search plus wrap measures
+end-to-end latency including debounce and subsequent page fetch.

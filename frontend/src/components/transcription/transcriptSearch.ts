@@ -20,6 +20,11 @@ export function searchPages(segments: readonly TranscriptionSegment[], term: str
       ends.push(total);
     }
   }
+  return searchFromEnds(ends, total, term);
+}
+
+export function searchFromEnds(ends: readonly number[], total: number, term: string) {
+  const query = term.trim() ? term.toLowerCase() : '';
   return {
     total,
     pageFor: (match: number) => ends.findIndex(end => end > match),
@@ -35,4 +40,35 @@ export function searchPages(segments: readonly TranscriptionSegment[], term: str
       return offsets;
     },
   };
+}
+
+
+// Match source text using exactly the lowercased literal search used by counts.
+// Map the rare expanding case conversion (e.g. İ) to original UTF-16 offsets.
+export function splitSearchText(text: string, term: string): Array<{ text: string; hit: boolean }> {
+  if (!term.trim()) return [{ text, hit: false }];
+  const lower = text.toLowerCase(), needle = term.toLowerCase();
+  const starts: number[] = [], ends: number[] = [];
+  if (lower.length !== text.length) {
+    let source = 0;
+    for (const char of text) {
+      for (let i = 0; i < char.toLowerCase().length; i++) {
+        starts.push(source);
+        ends.push(source + char.length);
+      }
+      source += char.length;
+    }
+  }
+  const parts: Array<{ text: string; hit: boolean }> = [];
+  let cursor = 0;
+  for (let i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, i + needle.length)) {
+    const start = starts.length ? starts[i] : i;
+    const end = ends.length ? ends[i + needle.length - 1] : i + needle.length;
+    if (start > cursor) parts.push({ text: text.slice(cursor, start), hit: false });
+    // Preserve visible source exactly, even when two lowercased positions map to a single source char.
+    parts.push({ text: text.slice(Math.max(start, cursor), end), hit: true });
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), hit: false });
+  return parts;
 }

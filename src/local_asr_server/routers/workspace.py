@@ -136,6 +136,8 @@ def get_meeting(recording_id: str, request: Request):
         recording = get_services(request.app).recordings.get(recording_id)
     except RecordingNotFound as exc:
         raise HTTPException(status_code=404, detail="Meeting not found") from exc
+    if request.headers.get("x-closedroom-turn-index") == "1":
+        return _build_meeting(request.app, recording, paged=True)
     return _build_meeting(request.app, recording)
 
 

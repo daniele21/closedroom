@@ -177,6 +177,17 @@ const deferred = () => {
   for (const key of ['meeting:a', 'meeting:ab', 'transcript:t', 'projects:summary', 'project:overview:One', 'meetings:summary:50']) {
     await workspaceCache.read(key, async () => ({ key }));
   }
+  for (const key of ['turns:t:r1:page:0', 'turns:t:r1:search:term', 'turns:other:r1:page:0']) {
+    await workspaceCache.read(key, async () => ({ key }));
+  }
+  onWorkspaceMutation('/v1/transcriptions/t/turns/search', 'POST');
+  assert.equal(workspaceCache.isFresh('turns:t:r1:page:0'), true);
+  onWorkspaceMutation('/v1/transcriptions/t/speaker-review', 'POST');
+  assert.equal(workspaceCache.isFresh('turns:t:r1:page:0'), false);
+  assert.equal(workspaceCache.isFresh('turns:t:r1:search:term'), false);
+  assert.equal(workspaceCache.isFresh('turns:other:r1:page:0'), true);
+  await workspaceCache.read('meeting:a', async () => ({ key: 'meeting:a' }));
+  await workspaceCache.read('meeting:ab', async () => ({ key: 'meeting:ab' }));
   onWorkspaceMutation('/v1/recordings/a/chunks', 'POST');
   assert.equal(workspaceCache.isFresh('meeting:a'), true);
   onWorkspaceMutation('/v1/recordings/a', 'PATCH');
