@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+from math import ceil
 import os
 from pathlib import Path
 from statistics import median
@@ -88,6 +89,8 @@ def sample(browser, build, cycles=0):
         result["warm_heap_mib"] = heap_mib(session)
         if cycles:
             heap_samples = []
+            block = []
+            checkpoints = {10, 25, 50, 75, 100, 200, 300, 400, 500, 600, 700, 750, 800, 900, 1000, cycles}
             for i in range(1, cycles + 1):
                 # Cover every project and regularly leave the entire screen.
                 if i % 10 == 0:
@@ -95,10 +98,17 @@ def sample(browser, build, cycles=0):
                     page.locator('[data-tour="today-meetings"]').wait_for()
                     page.locator('[data-tour="nav-projects"]').evaluate("element => element.click()")
                     page.locator('[data-tour="project-sidebar"]').wait_for()
-                switch(page, i % PROJECTS)
-                if i in {10, 25, 50, 75, cycles}:
+                block.append(switch(page, i % PROJECTS))
+                if i in checkpoints:
                     page.wait_for_timeout(250)
-                    heap_samples.append({"cycle": i, "heap_mib": heap_mib(session)})
+                    measured = heap_mib(session)
+                    counted = metrics(page)
+                    heap_samples.append({"cycle": i, "heap_mib": measured,
+                                         "p50_ms": round(median(block), 2),
+                                         "p95_ms": round(sorted(block)[ceil(len(block) * .95)-1], 2),
+                                         "bytes": sum(counted["bytes"].values()),
+                                         "requests": sum(counted["calls"].values())})
+                    block.clear()
             result["heap_samples"] = heap_samples
         total = metrics(page)
         result["total_requests"] = dict(total["calls"])
