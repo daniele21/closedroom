@@ -60,7 +60,7 @@ class MacOSShellContractTests(unittest.TestCase):
 
         self.assertIn("GripHorizontal", source)
         self.assertIn('data-overlay-drag-region="true"', source)
-        self.assertIn('title="Drag to move"', source)
+        self.assertIn("title={lang === 'it' ? 'Trascina per spostare' : 'Drag to move'}", source)
 
     def test_brand_has_asset_and_render_fallback_contract(self) -> None:
         app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")

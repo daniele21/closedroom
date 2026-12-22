@@ -25,6 +25,7 @@ from local_asr_server.asr_provider import (
 from local_asr_server.audio_intelligence import build_audio_intelligence
 from local_asr_server.recordings import RecordingStore
 from local_asr_server.routers.helpers import _merge_track_transcriptions
+from local_asr_server.runtime.asr_progress import TrackProgress
 from local_asr_server.runtime.asr_worker import ASRWorkerRunner, InProcessASRWorkerRunner, ASRProcessRunner
 from local_asr_server.runtime.leases import ModelRuntimeLeaseManager
 from local_asr_server.schemas import TranscribeRecordingRequest
@@ -50,9 +51,11 @@ from local_asr_server.speaker_labels import apply_speaker_labels
 
 logger = logging.getLogger("uvicorn.error")
 
-RECORDING_PIPELINE_CACHE_VERSION = 2
+RECORDING_PIPELINE_CACHE_VERSION = 3
 RECORDING_PIPELINE_SETTING_KEYS = (
     "speaker_diarization_enabled",
+    "speaker_diarization_engine",
+    "speaker_diarization_nemotron_preset",
     "speaker_diarization_minimum_overlap",
     "visual_intelligence_enabled",
     "visual_llm_model",
@@ -295,40 +298,17 @@ class TranscriptionService:
             job_event(step, step, 20 + int(index / total_tracks * 60))
             result, track_stats = self._inspect_track(audio_path, track)
             if result is None:
-                track_started_at = time.perf_counter()
+                tracker = TrackProgress(track, index, total_tracks, track_stats.get("duration_seconds"))
 
-                def asr_progress(
-                    detail: dict[str, Any],
-                    *,
-                    current_index: int = index,
-                    current_track: dict[str, Any] = track,
-                    current_step: str = step,
-                    current_stats: dict[str, float] = track_stats,
-                ) -> None:
-                    elapsed = max(0.0, time.perf_counter() - track_started_at)
-                    duration = float(current_stats.get("duration_seconds") or 0.0)
-                    processed = min(duration, max(0.0, float(detail.get("processed_audio_seconds") or 0.0)))
-                    track_percent = min(99, int((processed / duration) * 100)) if duration > 0 and processed > 0 else 0
-                    eta = None
-                    if processed > 0 and duration > processed:
-                        eta = max(0.0, elapsed * ((duration - processed) / processed))
-                    overall = 20 + int(((current_index + track_percent / 100) / total_tracks) * 60)
-                    payload = {
-                        "schema_version": 1,
-                        "kind": "asr_track_progress",
-                        "phase": detail.get("phase") or "transcribing",
-                        "track_id": current_track.get("id"),
-                        "track_label": current_track.get("label") or current_track.get("id"),
-                        "track_index": current_index + 1,
-                        "track_count": total_tracks,
-                        "processed_audio_seconds": round(processed, 2),
-                        "audio_duration_seconds": round(duration, 2) if duration > 0 else None,
-                        "track_percent": track_percent,
-                        "elapsed_seconds": round(elapsed, 2),
-                        "eta_seconds": round(eta, 2) if eta is not None else None,
-                    }
-                    job_event(current_step, current_step, overall, component_outcome=payload)
+                def asr_progress(detail: dict[str, Any], *, current=tracker, current_step=step) -> None:
+                    if job is None or job.cancel_requested:
+                        return
+                    update = current.update(detail)
+                    if update is not None:
+                        overall, payload = update
+                        job_event(current_step, current_step, overall, component_outcome=payload)
 
+                asr_progress({"phase": "preparing_audio"})
                 result = self.transcribe_cached(
                     audio_path,
                     engine=engine,

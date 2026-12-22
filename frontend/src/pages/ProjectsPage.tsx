@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
@@ -13,16 +14,15 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { ApiClient, Project, ProjectItem, Recording } from '../api/apiClient';
-import { NEW_RECORDING_PROJECT_STORAGE_KEY } from '../api/config';
-import { getDemoProjects } from '../features/demo/demoData';
+import { ApiClient, ProjectItem, ProjectSummary, Recording } from '../api/apiClient';
+import { prefetchProjectOverview, useProjectOverview, useProjectSummaries } from '../features/projects/projectQueries';
+import { useDemoData } from '../features/demo/useDemoData';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { ProjectPromptModal } from '../components/ui/ProjectPromptModal';
 import { TimeRangeFilter } from '../components/workspace/TimeRangeFilter';
-import { TaskProcessingLoader } from '../components/workspace/TaskProcessingLoader';
 import { InsightDetailDialog, type InsightTab } from '../components/workspace/InsightDetailDialog';
 import {
   ActionChecklist,
@@ -33,7 +33,6 @@ import {
   RiskPanel,
   SectionHeader,
 } from '../components/workspace/MeetingWorkspace';
-import { recordingTranscriptionRoute } from '../utils/transcriptionRoute';
 import {
   TimeRangeState,
   extractActionItems,
@@ -50,7 +49,7 @@ import {
   sourceFromProjectItem,
   uniqueInsightItems,
 } from '../utils/meetingInsights';
-import { formatBytes, formatDuration, formatProjectDate, getDurationSeconds } from '../utils/formatters';
+import { formatDuration, formatProjectDate, getDurationSeconds } from '../utils/formatters';
 import { cn } from '../utils/cn';
 function limitText(value: string, max = 150): string {
   if (value.length <= max) return value;
@@ -58,38 +57,114 @@ function limitText(value: string, max = 150): string {
 }
 
 interface ProjectsPageProps {
+  onProjectChange: (name: string) => void;
   navigateTo: (page: string, detail?: string | null) => void;
   demoMode?: boolean;
 }
 
 
 
-const ACTION_SCOPE_OPTIONS = [
-  { value: 'week', label: 'Settimana' },
-  { value: 'month', label: 'Mese' },
-  { value: 'all', label: 'Tutte' },
-] as const;
+const PROJECT_VIEW_STORAGE_KEY = 'closedroom.projects.view';
+const EMPTY_PROJECT_SUMMARIES: ProjectSummary[] = [];
 
-type ActionScope = typeof ACTION_SCOPE_OPTIONS[number]['value'];
+function restoreProjectView(): { name: string; range: TimeRangeState; query: string; showAll: boolean } {
+  const fallback = { name: '', range: { mode: 'all' } as TimeRangeState, query: '', showAll: false };
+  try {
+    const raw = sessionStorage.getItem(PROJECT_VIEW_STORAGE_KEY);
+    if (!raw) return fallback;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return fallback;
+    const data = saved as Record<string, unknown>;
+    const range = data.range && typeof data.range === 'object' ? data.range as Record<string, unknown> : null;
+    const mode = range && ['last7', 'last30', 'all', 'custom'].includes(String(range.mode)) ? String(range.mode) : 'all';
+    const validRange = {
+      mode,
+      ...(range?.startDate && typeof range.startDate === 'string' ? { startDate: range.startDate } : {}),
+      ...(range?.endDate && typeof range.endDate === 'string' ? { endDate: range.endDate } : {}),
+    } as TimeRangeState;
+    return {
+      name: typeof data.name === 'string' ? data.name : '',
+      range: validRange,
+      query: typeof data.query === 'string' ? data.query.slice(0, 200) : '',
+      showAll: data.showAll === true,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
-export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsPageProps) {
+export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = false }: ProjectsPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
-  const [loading, setLoading] = useState(true);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectName, setSelectedProjectName] = useState('');
-  const [sidebarQuery, setSidebarQuery] = useState('');
-  const [projectRange, setProjectRange] = useState<TimeRangeState>({ mode: 'last7' });
-  const [actionScope, setActionScope] = useState<ActionScope>('week');
-  const [projectDigestGeneratedAt, setProjectDigestGeneratedAt] = useState<string | null>(null);
-  const [isProjectGenerating, setIsProjectGenerating] = useState(false);
+  const savedProjectView = useMemo(restoreProjectView, []);
+  const summaryQuery = useProjectSummaries(!demoMode);
+  const demoProjects = useMemo(() => demo ? demo.getDemoProjects(lang) : [], [demo, lang]);
+  const demoSummaries = useMemo<ProjectSummary[]>(() => demoProjects.map(project => ({
+    name: project.name,
+    is_unassigned: project.is_unassigned,
+    meeting_count: project.items.length,
+    latest_meeting_at: project.items[0]?.recording.created_at ?? null,
+  })), [demoProjects]);
+  const projects = demoMode ? demoSummaries : summaryQuery.data ?? EMPTY_PROJECT_SUMMARIES;
+  const [selectedProjectName, setSelectedProjectName] = useState(savedProjectView.name);
+  const moveDestinationRef = useRef<string | null>(null);
+  const loading = !demoMode && summaryQuery.loading && summaryQuery.data === undefined;
+  const selectedSummary = projects.find(project => project.name === selectedProjectName)
+    ?? projects.find(project => project.name === moveDestinationRef.current)
+    ?? projects[0];
+  const overviewQuery = useProjectOverview(!demoMode && selectedSummary ? selectedSummary.name : null);
+  const selectedProject = demoMode
+    ? demoProjects.find(project => project.name === selectedSummary?.name)
+    : overviewQuery.data;
+  const refreshing = !demoMode && (
+    (summaryQuery.loading && summaryQuery.data !== undefined) ||
+    (overviewQuery.loading && selectedProject !== undefined)
+  );
+  const refreshError = summaryQuery.error || overviewQuery.error;
+
+  // Fetch only the next intentionally targeted overview, and cancel it when
+  // the user moves away. The currently selected project is a foreground read.
+  const intentRef = useRef<{ name: string; timer: ReturnType<typeof setTimeout>; controller: AbortController } | null>(null);
+  const cancelIntent = useCallback((name?: string) => {
+    const intent = intentRef.current;
+    if (!intent || (name !== undefined && intent.name !== name)) return;
+    clearTimeout(intent.timer);
+    intent.controller.abort();
+    intentRef.current = null;
+  }, []);
+  const handleProjectIntent = (name: string) => {
+    if (demoMode || name === selectedSummary?.name || intentRef.current?.name === name) return;
+    cancelIntent();
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prefetchProjectOverview(name, controller.signal);
+    }, 180);
+    intentRef.current = { name, timer, controller };
+  };
+  useEffect(() => () => cancelIntent(), [cancelIntent, demoMode]);
+  const selectProject = (name: string) => {
+    // Let an existing intent request become the foreground read (deduplicated
+    // by the cache); cancel a different, no-longer-relevant intent.
+    if (intentRef.current?.name !== name) cancelIntent();
+    setSelectedProjectName(name);
+    setInsightDialogOpen(false);
+  };
+  const retryProjects = () => {
+    void summaryQuery.refresh();
+    if (selectedSummary) void overviewQuery.refresh();
+  };
+  const [sidebarQuery, setSidebarQuery] = useState(savedProjectView.query);
+  const [projectRange, setProjectRange] = useState<TimeRangeState>(savedProjectView.range);
   const [editingRecordingId, setEditingRecordingId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
-  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [activeRecordingForProject, setActiveRecordingForProject] = useState<Recording | null>(null);
-  const [existingProjectsList, setExistingProjectsList] = useState<string[]>([]);
-  const [showAllTimeline, setShowAllTimeline] = useState(false);
+  const existingProjectsList = useMemo(
+    () => projects.filter(project => !project.is_unassigned).map(project => project.name),
+    [projects],
+  );
+  const [showAllTimeline, setShowAllTimeline] = useState(savedProjectView.showAll);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('projects_sidebar_collapsed') === 'true');
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
@@ -117,57 +192,39 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
     { mode: 'custom' as const, label: lang === 'it' ? 'Custom' : 'Custom' },
   ], [lang]);
 
-  const actionScopeOptions = useMemo(() => [
-    { value: 'week' as const, label: lang === 'it' ? 'Settimana' : 'Week' },
-    { value: 'month' as const, label: lang === 'it' ? 'Mese' : 'Month' },
-    { value: 'all' as const, label: lang === 'it' ? 'Tutte' : 'All' },
-  ], [lang]);
-
-  const loadProjects = async () => {
-    try {
-      setLoading(true);
-      if (demoMode) {
-        setProjects(getDemoProjects(lang));
-        setSelectedProjectName('ClosedRoom Beta Launch');
-        return;
-      }
-      const data = await ApiClient.listProjects();
-      setProjects(data.items || []);
-    } catch (err: any) {
-      if (demoMode) {
-        setProjects(getDemoProjects(lang));
-        setSelectedProjectName('ClosedRoom Beta Launch');
-        return;
-      }
-      showToast(err.message || t('projects.loading') || 'Errore', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (demoMode) setSelectedProjectName(demoProjects[0]?.name ?? '');
+  }, [demoMode, demoProjects]);
 
   useEffect(() => {
-    loadProjects();
-  }, [demoMode, lang]);
-
-  useEffect(() => {
-    if (projects.length === 0) {
-      setSelectedProjectName('');
-      return;
+    // Check restored selection only when the canonical summary has arrived.
+    // If moving the last meeting removes the old bucket, follow its destination.
+    if (loading || (!demoMode && (summaryQuery.loading || summaryQuery.data === undefined))) return;
+    if (selectedProjectName !== (selectedSummary?.name ?? '')) {
+      setSelectedProjectName(selectedSummary?.name ?? '');
     }
-    if (!selectedProjectName || !projects.some((project) => project.name === selectedProjectName)) {
-      setSelectedProjectName(projects[0].name);
-    }
-  }, [projects, selectedProjectName]);
+    moveDestinationRef.current = null;
+  }, [loading, demoMode, summaryQuery.loading, summaryQuery.data, selectedSummary, selectedProjectName]);
 
+  // The Projects view alone owns its ephemeral selection and time filters.
+  // Restoring a Meeting's origin never creates a second route or persistence owner.
   useEffect(() => {
-    setProjectDigestGeneratedAt(null);
-    setIsProjectGenerating(false);
-  }, [selectedProjectName, projectRange.mode, projectRange.startDate, projectRange.endDate]);
+    if (loading || demoMode) return;
+    sessionStorage.setItem(PROJECT_VIEW_STORAGE_KEY, JSON.stringify({
+      name: selectedProjectName,
+      range: projectRange,
+      query: sidebarQuery,
+      showAll: showAllTimeline,
+    }));
+  }, [loading, demoMode, selectedProjectName, projectRange, sidebarQuery, showAllTimeline]);
 
-  const selectedProject = useMemo(
-    () => projects.find((project) => project.name === selectedProjectName) || projects[0],
-    [projects, selectedProjectName]
-  );
+  // Expose only the visible, assigned project while this page is mounted.
+  const recordingProject = !loading && !demoMode && selectedSummary && !selectedSummary.is_unassigned
+    ? selectedSummary.name : '';
+  useEffect(() => {
+    onProjectChange(recordingProject);
+    return () => onProjectChange('');
+  }, [onProjectChange, recordingProject]);
 
   const resolvedProjectRange = useMemo(() => resolveTimeRange(projectRange), [projectRange]);
   const projectRangeLabel = useMemo(() => formatTimeRangeLabel(projectRange, lang), [projectRange, lang]);
@@ -199,18 +256,10 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
     [sources]
   );
 
-  const actionScopeRange = useMemo(() => {
-    if (actionScope === 'week') return resolveTimeRange({ mode: 'last7' });
-    if (actionScope === 'month') return resolveTimeRange({ mode: 'last30' });
-    return resolveTimeRange({ mode: 'all' });
-  }, [actionScope]);
-  const actionItems = useMemo(
-    () => actionItemsAll.filter((item) => isWithinTimeRange(item.sourceDate, actionScopeRange)),
-    [actionItemsAll, actionScopeRange]
-  );
+  const actionItems = actionItemsAll;
 
   const visibleTimelineItems = useMemo(
-    () => showAllTimeline ? periodItems : periodItems.slice(0, 3),
+    () => showAllTimeline ? periodItems : periodItems.slice(0, 12),
     [periodItems, showAllTimeline]
   );
 
@@ -231,40 +280,28 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
       await ApiClient.updateRecording(recording.id, { title });
       showToast(t('transcription.titleSaveSuccess'), 'success');
       setEditingRecordingId(null);
-      loadProjects();
     } catch (err: any) {
       showToast(t('transcription.titleSaveError', { error: err.message }), 'error');
     }
   };
 
-  const handleAssignProject = async (recording: Recording) => {
-    if (demoMode) {
-      showToast(t('dashboard.toastDemoNoModify'), 'info');
-      return;
-    }
-    let list: string[] = [];
-    try {
-      const projsData = await ApiClient.listProjects();
-      list = (projsData.items || [])
-        .filter((project) => !project.is_unassigned)
-        .map((project) => project.name);
-    } catch {}
-
-    setExistingProjectsList(list);
-    setActiveRecordingForProject(recording);
-    setIsProjectModalOpen(true);
-  };
-
   const handleConfirmProject = async (projectName: string) => {
     if (demoMode) return;
     if (!activeRecordingForProject) return;
+    const recordingId = activeRecordingForProject.id;
+    // Capture the anchor before the mutation triggers canonical invalidation.
+    rememberInPlace(recordingId);
+    // The recording owner limits names to 200 Unicode code points.
+    moveDestinationRef.current = Array.from(projectName.trim()).slice(0, 200).join('') || 'Senza progetto';
     try {
-      await ApiClient.updateRecording(activeRecordingForProject.id, { project_name: projectName });
+      const updated = await ApiClient.updateRecording(recordingId, { project_name: projectName });
+      // If the summary has already reconciled, do not resurrect an old move
+      // intent after receiving the response body.
+      if (moveDestinationRef.current !== null) moveDestinationRef.current = updated.project_name?.trim() || 'Senza progetto';
       showToast(t('transcription.projectUpdateSuccess'), 'success');
-      setIsProjectModalOpen(false);
       setActiveRecordingForProject(null);
-      loadProjects();
     } catch (err: any) {
+      moveDestinationRef.current = null;
       showToast(t('transcription.projectUpdateError', { error: err.message }), 'error');
     }
   };
@@ -274,54 +311,38 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
       showToast(t('dashboard.toastDemoNoRecord'), 'info');
       return;
     }
-    if (selectedProject && !selectedProject.is_unassigned) {
-      sessionStorage.setItem(NEW_RECORDING_PROJECT_STORAGE_KEY, selectedProject.name);
-    }
     navigateTo('recording');
   };
 
-  const handleGenerateProjectSituation = () => {
-    const insightCount = digestItems.length + actionItemsAll.length + decisions.length + risks.length;
-    setIsProjectGenerating(true);
-    window.setTimeout(() => {
-      const timestamp = new Date().toLocaleString(lang === 'it' ? 'it-IT' : 'en-US', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      });
-      setProjectDigestGeneratedAt(timestamp);
-      setIsProjectGenerating(false);
-      showToast(
-        insightCount > 0
-          ? t('projects.toastDigestSuccess')
-          : t('projects.toastDigestEmpty'),
-        insightCount > 0 ? 'success' : 'info'
-      );
-    }, 850);
-  };
+  const { remember: rememberDigest } = useMeetingListReturn('digest', digestItems.slice(0, 4).map(entry => entry.sourceId), !loading && !refreshing && Boolean(selectedProject), demoMode);
+  const { remember, rememberInPlace } = useMeetingListReturn('project', visibleTimelineItems.map(entry => entry.recording.id), !loading && !refreshing && !activeRecordingForProject && Boolean(selectedProject), demoMode);
 
   if (loading) {
     return (
-      <div className="py-16">
-        <TaskProcessingLoader
-          title={t('workspace.loaderProjectsTitle')}
-          description={t('workspace.loaderProjectsDesc')}
-          steps={[t('workspace.loaderProjectsStep1'), t('workspace.loaderProjectsStep2'), t('workspace.loaderProjectsStep3')]}
-          activeStep={1}
-          progress={62}
-          variant="project"
-          helperText={t('workspace.loaderLocalHelper')}
-        />
+      <div role="status" aria-live="polite" aria-busy="true" className="surface-supporting rounded-xl px-4 py-5 text-sm text-text-secondary">
+        {lang === 'it' ? 'Caricamento elenco progetti dal dispositivo…' : 'Loading projects from this device…'}
       </div>
     );
   }
 
-  if (!selectedProject) {
+  if (!selectedSummary && refreshError && !demoMode) {
+    return (
+      <div role="alert" className="surface-supporting flex flex-wrap items-center gap-3 rounded-xl p-4 text-sm text-text-secondary">
+        <span>{lang === 'it' ? 'Impossibile leggere i progetti locali.' : 'Could not load local projects.'}</span>
+        <Button size="sm" variant="secondary" onClick={retryProjects}>
+          {lang === 'it' ? 'Riprova' : 'Retry'}
+        </Button>
+      </div>
+    );
+  }
+
+  if (!selectedSummary) {
     return (
       <EmptyState
         icon={FolderKanban}
         title={t('projects.empty')}
         description={lang === 'it' ? 'Assegna un progetto a un meeting o crea una nuova registrazione per iniziare.' : 'Assign a project to a meeting or create a new recording to start.'}
-        action={<Button onClick={() => navigateTo('recording')}>{lang === 'it' ? 'Registra meeting' : 'Record meeting'}</Button>}
+        action={<Button onClick={() => navigateTo('recording')}>{t('dashboard.btnRecord')}</Button>}
       />
     );
   }
@@ -352,13 +373,15 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
             <div className="flex-1 overflow-y-auto min-h-0 pr-1">
               <ProjectSidebar
                 projects={projects}
-                selectedName={selectedProject.name}
+                selectedName={selectedSummary.name}
                 query={sidebarQuery}
                 onQueryChange={setSidebarQuery}
                 onSelect={(name) => {
-                  setSelectedProjectName(name);
+                  selectProject(name);
                   setIsMobileDrawerOpen(false);
                 }}
+                onIntent={handleProjectIntent}
+                onIntentEnd={cancelIntent}
                 isCollapsed={false}
               />
             </div>
@@ -374,16 +397,18 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
         <div className={cn("hidden lg:block", !isSidebarCollapsed && "lg:self-start")} data-tour="project-sidebar">
           <ProjectSidebar
             projects={projects}
-            selectedName={selectedProject.name}
+            selectedName={selectedSummary.name}
             query={sidebarQuery}
             onQueryChange={setSidebarQuery}
-            onSelect={setSelectedProjectName}
+            onSelect={selectProject}
+            onIntent={handleProjectIntent}
+            onIntentEnd={cancelIntent}
             isCollapsed={isSidebarCollapsed}
             onToggleCollapse={handleToggleSidebar}
           />
         </div>
 
-        <main className="flex min-w-0 flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           {/* Compact Hero Bar */}
           <section className="surface-primary rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4" data-tour="project-situation">
             <div className="min-w-0 flex items-start gap-3">
@@ -401,9 +426,9 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
                   <span className="text-xs font-semibold uppercase text-accent">{t('projects.projectLabel')}</span>
                   <Badge variant={readyCount > 0 ? 'success' : 'info'}>{projectRangeLabel}</Badge>
                 </div>
-                <h2 className="mt-1.5 break-words text-xl font-bold text-text-primary">
-                  {selectedProject.name}
-                </h2>
+                <h1 className="mt-1.5 break-words text-xl font-bold text-text-primary">
+                  {selectedSummary.name}
+                </h1>
               </div>
             </div>
 
@@ -413,216 +438,34 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
               </div>
               <Button size="sm" variant="secondary" onClick={handleNewMeetingForProject} disabled={demoMode}>
                 <Mic className="h-4 w-4" />
-                {t('projects.btnNewMeetingShort') || 'Registra'}
+                {lang === 'it' ? 'Nuovo meeting nel progetto' : 'New meeting in project'}
               </Button>
             </div>
           </section>
 
-        {/* Compact project status KPIs */}
-        {periodItems.length > 0 && (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4" data-tour="project-status">
-            <button
-              type="button"
-              onClick={() => {
-                const timelineSec = document.querySelector('[data-tour="project-timeline"]');
-                timelineSec?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="surface-primary hover:border-border-focus p-4 rounded-xl text-left transition-premium hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(0,0,0,0.1)]"
-            >
-              <div className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">{lang === 'it' ? 'Meeting' : 'Meetings'}</div>
-              <div className="mt-1 text-2xl font-bold text-accent">{periodItems.length}</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openInsightDialog('actions')}
-              className="surface-primary hover:border-border-focus p-4 rounded-xl text-left transition-premium hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(0,0,0,0.1)]"
-            >
-              <div className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">{lang === 'it' ? 'Azioni aperte' : 'Open actions'}</div>
-              <div className="mt-1 text-2xl font-bold text-success">{actionItemsAll.length}</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openInsightDialog('decisions')}
-              className="surface-primary hover:border-border-focus p-4 rounded-xl text-left transition-premium hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(0,0,0,0.1)]"
-            >
-              <div className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">{lang === 'it' ? 'Decisioni' : 'Decisions'}</div>
-              <div className="mt-1 text-2xl font-bold text-info">{decisions.length}</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openInsightDialog('risks')}
-              className="surface-primary hover:border-border-focus p-4 rounded-xl text-left transition-premium hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(0,0,0,0.1)]"
-            >
-              <div className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">{lang === 'it' ? 'Rischi' : 'Risks'}</div>
-              <div className="mt-1 text-2xl font-bold text-warning">{risks.length}</div>
-            </button>
+        {refreshing && (
+          <p role="status" className="text-xs text-text-muted">
+            {lang === 'it' ? 'Aggiornamento progetti dal dispositivo…' : 'Refreshing projects from this device…'}
+          </p>
+        )}
+        {refreshError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-xs text-text-secondary">
+            <span>{selectedProject
+              ? (lang === 'it' ? 'Dati precedenti: aggiornamento non riuscito.' : 'Showing previous data: refresh failed.')
+              : (lang === 'it' ? 'Impossibile leggere i dettagli del progetto.' : 'Could not load project details.')}</span>
+            <Button size="sm" variant="secondary" onClick={retryProjects}>
+              {lang === 'it' ? 'Riprova' : 'Retry'}
+            </Button>
           </div>
         )}
 
-        {/* Project Situation (Digest) - full width */}
-        <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
-          <SectionHeader
-            icon={Sparkles}
-            title={t('workspace.projectDigestTitle')}
-            description={t('workspace.digestSubtitle')}
-            tooltip={t('workspace.digestTooltip')}
-            action={
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => navigateTo('analysis')}
-                  className="text-xs"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {t('projects.btnCustomQuestion')}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleGenerateProjectSituation}
-                  disabled={periodItems.length === 0 || isProjectGenerating}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {projectDigestGeneratedAt ? t('workspace.digestCtaUpdate') : t('workspace.digestCtaGenerate')}
-                </Button>
-              </div>
-            }
-          />
-          
-          {isProjectGenerating ? (
-            <div className="py-4">
-              <TaskProcessingLoader
-                title={t('workspace.loaderProjectSituationTitle')}
-                description={t('workspace.loaderProjectSituationDesc')}
-                steps={[
-                  t('workspace.loaderProjectSituationStep1'),
-                  t('workspace.loaderProjectSituationStep2'),
-                  t('workspace.loaderProjectSituationStep3'),
-                  t('workspace.loaderProjectSituationStep4'),
-                ]}
-                activeStep={2}
-                progress={72}
-                variant="project"
-                compact
-                helperText={t('workspace.loaderLocalHelper')}
-              />
-            </div>
-          ) : (
-            <div className="mt-1">
-              {projectDigestGeneratedAt && digestItems.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {digestItems.slice(0, 4).map((item) => (
-                    <div key={item.id} className="rounded-xl border border-border-subtle bg-bg-glass p-3 shadow-[inset_0_1px_0_var(--surface-highlight)] transition-premium hover:border-accent/30 hover:bg-bg-hover/40">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-text-muted">
-                        <span>{item.title}</span>
-                        <span>{item.sourceTitle}</span>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">{limitText(item.text, 220)}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <EmptyState
-                  icon={Sparkles}
-                  title={t('workspace.digestEmptyTitle')}
-                  description={t('workspace.digestEmptyDesc')}
-                  className="py-6"
-                  action={
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={handleGenerateProjectSituation}
-                      disabled={periodItems.length === 0 || isProjectGenerating}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      {t('workspace.digestCtaGenerate')}
-                    </Button>
-                  }
-                />
-              )}
-              {projectDigestGeneratedAt && (
-                <p className="mt-2 text-[10px] text-text-muted text-right">
-                  {lang === 'it' ? 'Situazione aggiornata' : 'Situation updated'}: {projectDigestGeneratedAt}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
+        {!selectedProject && overviewQuery.loading && (
+          <section role="status" aria-busy="true" aria-live="polite" className="surface-supporting rounded-2xl p-4 text-sm text-text-secondary" data-tour="project-timeline">
+            {lang === 'it' ? 'Caricamento dettagli del progetto…' : 'Loading project details…'}
+          </section>
+        )}
 
-        {/* Actions - full width */}
-        <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4" data-tour="project-actions">
-          <SectionHeader
-            icon={ListChecks}
-            title={t('projects.actionsTitle')}
-            description={t('projects.actionsDesc')}
-            action={
-              <div className="flex items-center gap-2">
-                <div className="flex rounded-lg border border-border-subtle bg-bg-elevated p-1">
-                  {actionScopeOptions.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => setActionScope(option.value)}
-                      className={cn(
-                        'rounded-md px-2.5 py-1 text-xs font-semibold transition-colors',
-                        actionScope === option.value
-                          ? 'bg-accent text-white'
-                          : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                {actionItems.length > 5 && (
-                  <button type="button" onClick={() => openInsightDialog('actions')} className="view-all-link">
-                    {t('demo.viewAll')} ({actionItems.length})
-                  </button>
-                )}
-              </div>
-            }
-          />
-          <ActionChecklist items={actionItems.slice(0, 5)} />
-        </section>
-
-        {/* Decisions and Risks Side-by-Side */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
-            <SectionHeader
-              icon={Target}
-              title={t('projects.decisionsTitle')}
-              description={t('projects.decisionsDesc')}
-              action={
-                decisions.length > 4 ? (
-                  <button type="button" onClick={() => openInsightDialog('decisions')} className="view-all-link">
-                    {t('demo.viewAll')} ({decisions.length})
-                  </button>
-                ) : undefined
-              }
-            />
-            <DecisionLog items={decisions.slice(0, 4)} />
-          </div>
-
-          <div className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
-            <SectionHeader
-              icon={ShieldAlert}
-              title={t('projects.risksTitle')}
-              description={t('projects.risksDesc')}
-              action={
-                risks.length > 4 ? (
-                  <button type="button" onClick={() => openInsightDialog('risks')} className="view-all-link">
-                    {t('demo.viewAll')} ({risks.length})
-                  </button>
-                ) : undefined
-              }
-            />
-            <RiskPanel items={risks.slice(0, 4)} />
-          </div>
-        </div>
-
+        {selectedProject && <>
         {/* Timeline of meetings - full width */}
         <section className="surface-supporting flex flex-col gap-3 rounded-2xl p-4" data-tour="project-timeline">
           <SectionHeader
@@ -630,7 +473,7 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
             title={t('projects.timelineTitle')}
             description={t('projects.timelineDesc')}
             action={
-              periodItems.length > 3 && (
+              periodItems.length > 12 && (
                 <button
                   type="button"
                   onClick={() => setShowAllTimeline(!showAllTimeline)}
@@ -648,7 +491,6 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
               icon={FileAudio}
               title={t('projects.emptyTimelineTitle')}
               description={t('projects.emptyTimelineDesc')}
-              action={<Button onClick={handleNewMeetingForProject} disabled={demoMode}>{t('projects.btnNewMeetingShort')}</Button>}
             />
           ) : (
             <div className="overflow-hidden rounded-xl border border-border-subtle bg-bg-glass shadow-[var(--shadow-soft)]">
@@ -663,15 +505,109 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
                   onRename={() => handleRenameClick(item.recording)}
                   onSaveRename={() => handleSaveRename(item.recording)}
                   onCancelRename={() => setEditingRecordingId(null)}
-                  onAssignProject={() => handleAssignProject(item.recording)}
-                  onOpen={() => navigateTo('meeting', item.recording.id)}
-                  onTranscribe={() => navigateTo('transcription', recordingTranscriptionRoute(item.recording.id))}
+                  onAssignProject={() => setActiveRecordingForProject(item.recording)}
+                  onOpen={() => { remember(item.recording.id); navigateTo('meeting', item.recording.id); }}
                   demoMode={demoMode}
                 />
               ))}
             </div>
           )}
         </section>
+
+        <p className="text-xs text-text-muted" data-tour="project-status">
+          {periodItems.length} {lang === 'it' ? 'meeting' : 'meetings'} · {readyCount} {lang === 'it' ? 'analizzati' : 'analyzed'}
+        </p>
+
+        {periodItems.length > 0 && readyCount === 0 && (
+          <p className="text-xs text-text-muted">
+            {lang === 'it'
+              ? 'I meeting sono disponibili qui sopra. Azioni, decisioni e rischi appariranno dopo un’analisi del meeting.'
+              : 'Meetings are available above. Actions, decisions and risks will appear after meeting analysis.'}
+          </p>
+        )}
+
+        {/* Project insights are a projection of existing meeting analyses; no fake AI task. */}
+        {digestItems.length > 0 && (
+          <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
+            <SectionHeader
+              icon={Sparkles}
+              title={t('workspace.projectDigestTitle')}
+              description={t('workspace.digestSubtitle')}
+              tooltip={t('workspace.digestTooltip')}
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {digestItems.slice(0, 4).map((item) => (
+                <div key={item.id} className="rounded-xl border border-border-subtle bg-bg-glass p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-text-muted">
+                    <span>{item.title}</span>
+                    <button
+                      type="button"
+                      data-return-row="digest"
+                      className="text-accent hover:underline focus-visible:ring-2 focus-visible:ring-border-focus"
+                      aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${item.sourceTitle}`}
+                      onClick={() => { rememberDigest(item.sourceId); navigateTo('meeting', item.sourceId); }}
+                    >
+                      {item.sourceTitle}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">{limitText(item.text, 220)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Actions - full width */}
+        {actionItems.length > 0 && <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4" data-tour="project-actions">
+          <SectionHeader
+            icon={ListChecks}
+            title={t('projects.actionsTitle')}
+            description={t('projects.actionsDesc')}
+            action={
+              actionItems.length > 5 ? (
+                <button type="button" onClick={() => openInsightDialog('actions')} className="view-all-link">
+                  {t('demo.viewAll')} ({actionItems.length})
+                </button>
+              ) : undefined
+            }
+          />
+          <ActionChecklist items={actionItems.slice(0, 5)} />
+        </section>}
+
+        {/* Decisions and Risks Side-by-Side */}
+        {(decisions.length > 0 || risks.length > 0) && <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {decisions.length > 0 && <div className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
+            <SectionHeader
+              icon={Target}
+              title={t('projects.decisionsTitle')}
+              description={t('projects.decisionsDesc')}
+              action={
+                decisions.length > 4 ? (
+                  <button type="button" onClick={() => openInsightDialog('decisions')} className="view-all-link">
+                    {t('demo.viewAll')} ({decisions.length})
+                  </button>
+                ) : undefined
+              }
+            />
+            <DecisionLog items={decisions.slice(0, 4)} />
+          </div>}
+
+          {risks.length > 0 && <div className="surface-primary flex flex-col gap-3 rounded-2xl p-4">
+            <SectionHeader
+              icon={ShieldAlert}
+              title={t('projects.risksTitle')}
+              description={t('projects.risksDesc')}
+              action={
+                risks.length > 4 ? (
+                  <button type="button" onClick={() => openInsightDialog('risks')} className="view-all-link">
+                    {t('demo.viewAll')} ({risks.length})
+                  </button>
+                ) : undefined
+              }
+            />
+            <RiskPanel items={risks.slice(0, 4)} />
+          </div>}
+        </div>}
 
         {/* Advanced details at the bottom */}
         <div className="mt-2">
@@ -690,14 +626,15 @@ export default function ProjectsPage({ navigateTo, demoMode = false }: ProjectsP
             </dl>
           </AdvancedDetailsAccordion>
         </div>
-      </main>
+        </>}
+      </div>
 
       <ProjectPromptModal
-        isOpen={isProjectModalOpen}
+        isOpen={Boolean(activeRecordingForProject)}
         initialValue={activeRecordingForProject?.project_name || ''}
         onConfirm={handleConfirmProject}
         onCancel={() => {
-          setIsProjectModalOpen(false);
+          if (activeRecordingForProject) rememberInPlace(activeRecordingForProject.id);
           setActiveRecordingForProject(null);
         }}
         existingProjects={existingProjectsList}
@@ -728,7 +665,6 @@ function ProjectTimelineItem({
   onCancelRename,
   onAssignProject,
   onOpen,
-  onTranscribe,
   demoMode,
 }: {
   item: ProjectItem;
@@ -741,7 +677,6 @@ function ProjectTimelineItem({
   onCancelRename: () => void;
   onAssignProject: () => void;
   onOpen: () => void;
-  onTranscribe: () => void;
   demoMode?: boolean;
 }) {
   const status = projectItemStatus(item);
@@ -790,7 +725,6 @@ function ProjectTimelineItem({
             if (key === 'recording.durationFormat') return `${options.mins}m ${options.secs}s`;
             return key;
           })}</span>
-          <span>{formatBytes(item.recording.bytes_written || 0)}</span>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -799,14 +733,9 @@ function ProjectTimelineItem({
         {projectItemHasAnalysis(item) && <Sparkles className="h-4 w-4 text-accent" />}
       </div>
       <div className="flex flex-wrap gap-2 lg:justify-end">
-        <Button size="sm" onClick={onOpen}>
+        <Button size="sm" data-return-row="project" onClick={onOpen} aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${recordingTitle(item.recording)}`}>
           {lang === 'it' ? 'Apri' : 'Open'}
         </Button>
-        {!item.transcription && !demoMode && (
-          <Button size="sm" variant="secondary" onClick={onTranscribe}>
-            {lang === 'it' ? 'Trascrivi' : 'Transcribe'}
-          </Button>
-        )}
         {!demoMode && (
           <Button size="sm" variant="ghost" onClick={onAssignProject}>
             {lang === 'it' ? 'Progetto' : 'Project'}

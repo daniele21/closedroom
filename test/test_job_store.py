@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -227,6 +228,51 @@ class JobStoreTests(unittest.TestCase):
             self.assertEqual(items[0]['id'], 'old-active')
             self.assertEqual(items[0]['progress_detail']['track_percent'], 40)
             self.assertTrue(all('payload' not in item and 'result' not in item for item in items))
+
+    def test_activity_failure_projection_is_actionable_but_content_free(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs.db")
+            native_failure = (
+                "Failed to load audio: dyld[123]: Symbol not found: _av_strstart\n"
+                "Referenced from: /Applications/ClosedRoom.app/Contents/Frameworks/ffmpeg\n"
+                "Expected in: /Applications/ClosedRoom.app/Contents/Frameworks/libavdevice.63.dylib\n"
+                "Traceback: /private/PRIVATE_AUDIO.wav"
+            )
+            samples = [
+                ("native", "transcription", "failed", "failed", native_failure, "ffmpeg_incompatible"),
+                ("preparation", "meeting_preparation", "failed", "preparation_failed", native_failure, "ffmpeg_incompatible"),
+                ("library", "transcription", "failed", "failed", "dyld: Library not loaded: /private/ffmpeg/libavutil.dylib", "ffmpeg_incompatible"),
+                ("audio", "transcription", "failed", "failed", "Failed to load audio: invalid data PRIVATE_AUDIO", "audio_unreadable"),
+                ("track", "transcription", "failed", "failed", "Track mic does not have finalized audio", "audio_not_finalized"),
+                ("resource", "transcription", "failed", "resource_admission", "PRIVATE_AUDIO", "resources_unavailable"),
+                ("queue", "meeting_preparation", "failed", "preparation_failed", "heavy-workload queue is full (10 pending); retry later", "resources_unavailable"),
+                ("unknown", "analysis", "failed", "failed", "PRIVATE_PROMPT " + native_failure, "unknown"),
+                ("no-error", "transcription", "failed", "failed", None, "unknown"),
+                ("bounded", "transcription", "failed", "failed", "x" * 2048 + native_failure, "unknown"),
+                ("legacy", "transcription", "failed", "failed", "PRIVATE_AUDIO", "unknown"),
+                ("completed", "transcription", "completed", "completed", native_failure, None),
+                ("active", "transcription", "running", "running", native_failure, None),
+            ]
+            for job_id, job_type, status, step, error, _ in samples:
+                store.create(job_id=job_id, job_type=job_type, scope_type="recording",
+                             scope_id="rec", payload={"text": "PRIVATE_PROMPT"})
+                store.update(job_id, status=status, current_step=step, error=error,
+                             result={"text": "PRIVATE_RESULT"})
+            items = {item["id"]: item for item in store.activity_summaries(recent_limit=100)}
+            for job_id, _, _, _, _, code in samples:
+                with self.subTest(job=job_id):
+                    if code is None:
+                        self.assertNotIn("failure_code", items[job_id])
+                    else:
+                        self.assertEqual(items[job_id]["failure_code"], code)
+                    for field in ("error", "failure_error", "result", "payload"):
+                        self.assertNotIn(field, items[job_id])
+            serialized = json.dumps(items)
+            for private_value in ("PRIVATE_RESULT", "PRIVATE_AUDIO", "PRIVATE_PROMPT",
+                                  "/Applications/", "/private/", "Traceback", "dyld[123]", "_av_strstart"):
+                self.assertNotIn(private_value, serialized)
+            self.assertEqual(store.get("native")["error"], native_failure)
+            self.assertEqual(len(store.activity_summaries(recent_limit=2)), 3)
 
 if __name__ == "__main__":
     unittest.main()

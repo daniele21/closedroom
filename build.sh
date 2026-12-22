@@ -39,7 +39,7 @@ APP_NAME="${CLOSEDROOM_APP_NAME:-ClosedRoom}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_VERSION="$(python3 "$SCRIPT_DIR/scripts/product_version.py" --root "$SCRIPT_DIR")"
 BUNDLE_ID="${CLOSEDROOM_APP_BUNDLE_ID:-com.closedroom.app}"
-BUILD_PYTHON_VERSION="${CLOSEDROOM_BUILD_PYTHON_VERSION:-3.10}"
+BUILD_PYTHON_VERSION="${CLOSEDROOM_BUILD_PYTHON_VERSION:-3.12}"
 BUILD_ASSETS="$SCRIPT_DIR/build_assets"
 # uv refuses to build a source tree when its cache lives inside that same tree.
 # Keep the packaging cache outside the repository while still allowing callers
@@ -177,6 +177,30 @@ if $CLEAN_BUILD; then
     ok "Cleaned"
 fi
 
+# Vite writes into tracked src/local_asr_server/static. Reject preexisting
+# changes before it can overwrite them, and restore only this generated tree on
+# normal success/failure exits. This preserves the original build exit status.
+FRONTEND_BUILD_HEAD="$(git -C "$SCRIPT_DIR" rev-parse HEAD)"
+python3 "$SCRIPT_DIR/scripts/generated_frontend_state.py" check \
+    --root "$SCRIPT_DIR" --expected-head "$FRONTEND_BUILD_HEAD"
+
+FFMPEG_WORKSPACE=""
+restore_generated_frontend_on_exit() {
+    local build_status=$?
+    trap - EXIT
+    if [[ -n "$FFMPEG_WORKSPACE" ]] && ! rm -rf -- "$FFMPEG_WORKSPACE"; then
+        warn "FFmpeg staging cleanup failed; inspect temporary workspace."
+        if [[ "$build_status" -eq 0 ]]; then build_status=1; fi
+    fi
+    if ! python3 "$SCRIPT_DIR/scripts/generated_frontend_state.py" restore \
+        --root "$SCRIPT_DIR" --expected-head "$FRONTEND_BUILD_HEAD"; then
+        warn "Generated frontend cleanup failed; inspect Git status before the next build."
+        if [[ "$build_status" -eq 0 ]]; then build_status=1; fi
+    fi
+    exit "$build_status"
+}
+trap restore_generated_frontend_on_exit EXIT
+
 mkdir -p "$BUILD_ASSETS"
 
 # ── Step 0: Build React frontend ──────────────────────────────────────────────
@@ -190,31 +214,8 @@ pnpm run build
 cd "$SCRIPT_DIR"
 ok "React frontend built successfully"
 
-# ── Step 1: Compile Swift audio helper ────────────────────────────────────────
-log "Step 1/5: Compiling Swift audio helper..."
-
-HELPER_CACHE="$SCRIPT_DIR/.cache/audio-helper/audio-helper"
-HELPER_DEST="$BUILD_ASSETS/audio-helper"
-
-if [[ -f "$HELPER_CACHE" ]] && [[ -f "$SCRIPT_DIR/.cache/audio-helper/source.sha256" ]]; then
-    SOURCE_HASH=$(shasum -a 256 "$SCRIPT_DIR/src/local_asr_server/macos_audio_helper/audio_helper.swift" | awk '{print $1}')
-    CACHED_HASH=$(cat "$SCRIPT_DIR/.cache/audio-helper/source.sha256")
-    if [[ "$SOURCE_HASH" == "$CACHED_HASH" ]]; then
-        ok "Audio helper binary is up-to-date (cache hit)"
-        cp "$HELPER_CACHE" "$HELPER_DEST"
-    else
-        log "Source changed, recompiling..."
-        uv run --no-sync local-asr setup-audio
-        cp "$HELPER_CACHE" "$HELPER_DEST"
-    fi
-else
-    log "Compiling for the first time..."
-    uv run --no-sync local-asr setup-audio
-    cp "$HELPER_CACHE" "$HELPER_DEST"
-fi
-chmod +x "$HELPER_DEST"
-ok "Audio helper: $HELPER_DEST ($(du -sh "$HELPER_DEST" | cut -f1))"
-
+# ── Step 1: Compile native capture + diarization helpers ────────────────
+log "Step 1/5: Compiling native capture helpers..."
 NATIVE_HELPER_CACHE="$SCRIPT_DIR/.cache/native-capture-helper/native-capture-helper"
 NATIVE_HELPER_DEST="$BUILD_ASSETS/native-capture-helper"
 NATIVE_HELPER_APP="$BUILD_ASSETS/ClosedRoomNativeCapture.app"
@@ -272,70 +273,15 @@ ok "Native capture helper app: $NATIVE_HELPER_APP ($(du -sh "$NATIVE_HELPER_APP"
 # ── Step 2: Bundle ffmpeg ──────────────────────────────────────────────────────
 log "Step 2/5: Bundling ffmpeg..."
 
-FFMPEG_DEST="$BUILD_ASSETS/ffmpeg"
-FFMPEG_LIB_DIR="$BUILD_ASSETS/lib"
-mkdir -p "$FFMPEG_LIB_DIR"
-
-FFMPEG_SRC=$(which ffmpeg 2>/dev/null || echo "")
-if [[ -z "$FFMPEG_SRC" ]]; then
-    die "ffmpeg not found. Install it with: brew install ffmpeg"
-fi
-
-# Resolve symlink
-FFMPEG_SRC=$(python3 -c "import os; print(os.path.realpath('$FFMPEG_SRC'))")
-rm -f "$FFMPEG_DEST"
-cp "$FFMPEG_SRC" "$FFMPEG_DEST"
-chmod 755 "$FFMPEG_DEST"
-
-
-# Collect all Homebrew dylibs that ffmpeg depends on (excluding system libs)
-log "  Collecting ffmpeg dylibs..."
-collect_dylibs() {
-    local binary="$1"
-    local visited=""
-    local -a queue=("$binary")
-
-    while [[ ${#queue[@]} -gt 0 ]]; do
-        local current="${queue[0]}"
-        queue=("${queue[@]:1}")
-
-        # Skip if already visited
-        if [[ "$visited" == *"$current"* ]]; then
-            continue
-        fi
-        visited="$visited|$current"
-
-        # Get dependencies
-        while IFS= read -r dep; do
-            dep=$(echo "$dep" | awk '{print $1}' | xargs 2>/dev/null || echo "")
-            [[ -z "$dep" ]] && continue
-            # Only collect Homebrew libs (not system)
-            if [[ "$dep" == /opt/homebrew/* ]] || [[ "$dep" == /usr/local/* ]]; then
-                local dest_name
-                dest_name=$(basename "$dep")
-                if [[ -f "$dep" ]] && [[ ! -f "$FFMPEG_LIB_DIR/$dest_name" ]]; then
-                    cp "$dep" "$FFMPEG_LIB_DIR/$dest_name"
-                    queue+=("$dep")
-                fi
-            fi
-        done < <(otool -L "$current" 2>/dev/null | tail -n +2)
-    done
-}
-
-collect_dylibs "$FFMPEG_SRC"
-DYLIB_COUNT=$(ls "$FFMPEG_LIB_DIR" | wc -l | tr -d ' ')
-
-# Fix the rpath inside ffmpeg to find its dylibs relative to itself
-# All dylibs will be placed next to ffmpeg in the bundle (Contents/MacOS/)
-for dylib in "$FFMPEG_LIB_DIR"/*.dylib; do
-    dylib_name=$(basename "$dylib")
-    install_name_tool -change \
-        "/opt/homebrew/Cellar/ffmpeg/"* \
-        "@executable_path/$dylib_name" \
-        "$FFMPEG_DEST" 2>/dev/null || true
-done
-
-ok "ffmpeg bundled with $DYLIB_COUNT dylibs"
+# Use only the currently resolved FFmpeg executable and its transitive Mach-O
+# dependencies. A previous build/assets directory is never a library cache.
+FFMPEG_SRC="$(command -v ffmpeg || true)"
+[[ -n "$FFMPEG_SRC" ]] || die "ffmpeg not found. Install it with: brew install ffmpeg"
+FFMPEG_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/closedroom-ffmpeg.XXXXXX")"
+FFMPEG_STAGE="$FFMPEG_WORKSPACE/media"
+python3 "$SCRIPT_DIR/scripts/stage_ffmpeg.py" stage \
+    --source "$FFMPEG_SRC" --directory "$FFMPEG_STAGE"
+ok "Fresh private FFmpeg closure staged"
 
 # ── Step 3: Generate icon.icns ────────────────────────────────────────────────
 log "Step 3/5: Generating icon.icns..."
@@ -402,7 +348,15 @@ log "  Installing wheel and dependencies into build_venv..."
 WHEEL_FILE=$(ls dist/wheels/local_asr_server-*.whl)
 # The opt-in Korgis consumer must be present in the frozen Python runtime,
 # despite legacy remaining the default transport. Git-SHA pin lives in pyproject.
-uv pip install --python build_venv "${WHEEL_FILE}[app,speechmatics,korgis-sdk]" "pyinstaller>=6.0"
+# macOS 27 dyld rejects the SciPy 1.15.3 PROPACK wheel loaded by mlx-whisper.
+# Python 3.12 permits fixed SciPy >=1.16; do not bundle the broken ABI.
+uv pip install --python build_venv "${WHEEL_FILE}[app,speechmatics,korgis-sdk]" "pyinstaller>=6.0" "scipy>=1.16"
+
+# Detect incompatible native wheels before PyInstaller runs its package hooks.
+# Fail explicitly rather than shipping an .app with broken local transcription.
+if ! build_venv/bin/python -c 'import scipy.signal; import scipy.sparse.linalg; import mlx_whisper'; then
+    die "Packaging dependency import failed (SciPy/MLX Whisper). Check macOS native wheels and Python $BUILD_PYTHON_VERSION; no app was finalized."
+fi
 
 log "  Running PyInstaller from build_venv..."
 CLOSEDROOM_APP_NAME="$APP_NAME" \
@@ -420,6 +374,13 @@ if [[ ! -d "$APP_PATH" ]]; then
     die "PyInstaller did not produce $APP_PATH"
 fi
 ok "App bundle: $APP_PATH"
+
+# Embed after PyInstaller, so none of its extension modules can replace the
+# privately linked FFmpeg dylibs. Keep the executable at its runtime PATH
+# location (Contents/Frameworks/ffmpeg).
+python3 "$SCRIPT_DIR/scripts/stage_ffmpeg.py" embed \
+    --directory "$FFMPEG_STAGE" --frameworks "$APP_PATH/Contents/Frameworks"
+ok "Embedded FFmpeg dependency closure"
 
 log "  Embedding native capture helper app..."
 HELPERS_DIR="$APP_PATH/Contents/Helpers"
@@ -460,16 +421,13 @@ find_bundled_binary() {
     find "$APP_PATH/Contents" -type f -name "$name" -print -quit
 }
 
-AUDIO_HELPER_IN_APP="$(find_bundled_binary "audio-helper")"
 SPEAKER_DIARIZATION_HELPER_IN_APP="$(find_bundled_binary "speaker-diarization-helper")"
 FFMPEG_IN_APP="$(find_bundled_binary "ffmpeg")"
 
-[[ -n "$AUDIO_HELPER_IN_APP" ]] || die "audio-helper not found in app bundle"
 [[ -n "$SPEAKER_DIARIZATION_HELPER_IN_APP" ]] || die "speaker-diarization-helper not found in app bundle"
 [[ -f "$NATIVE_HELPER_IN_APP" ]] || die "ClosedRoomNativeCapture executable not found in helper app"
 [[ -n "$FFMPEG_IN_APP" ]] || die "ffmpeg not found in app bundle"
 
-chmod +x "$AUDIO_HELPER_IN_APP"
 chmod +x "$SPEAKER_DIARIZATION_HELPER_IN_APP"
 chmod +x "$NATIVE_HELPER_IN_APP"
 chmod +x "$FFMPEG_IN_APP"
@@ -521,7 +479,6 @@ done < <(
 )
 
 # Sign inner binaries first, then their parent bundles (inside-out order).
-sign_entitled "$AUDIO_HELPER_IN_APP"
 sign_entitled "$SPEAKER_DIARIZATION_HELPER_IN_APP"
 sign_entitled "$NATIVE_HELPER_IN_APP"
 sign_entitled "$NATIVE_HELPER_APP_IN_APP"
@@ -530,6 +487,12 @@ sign_entitled "$APP_PATH/Contents/MacOS/$APP_NAME"
 sign_entitled "$APP_PATH"
 codesign --verify --strict --verbose=2 "$APP_PATH" \
     || die "codesign verification failed for $APP_PATH"
+
+# A dylib symbol/ABI failure appears only when the executable actually
+# loads audio. Run the same media gate used by packaged-app smoke against
+# the signed staging app before any DMG, installation, or finalization.
+log "  Verifying bundled FFmpeg audio decode..."
+python3 "$SCRIPT_DIR/scripts/smoke_packaged_app.py" --app "$APP_PATH" --media-only
 
 log "  Verifying native capture helper diagnostics..."
 HELPER_DIAG="$("$NATIVE_HELPER_IN_APP" diagnostics || true)"

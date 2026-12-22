@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -194,6 +195,7 @@ function fixtureServer(port) {
           notification_available: true, notification_error: null,
           active_apps: ['Microsoft Teams'],
           active_input_processes: 2, unattributed_input_processes: 1,
+          suggestion_active: true, notification_delivery: { state: "retry_exhausted", attempts: 3 },
         },
       });
     }
@@ -226,7 +228,7 @@ function fixtureServer(port) {
         recordings_dir: '/tmp/closedroom-e2e', meeting_detection_enabled: NOTIFICATION_START,
       });
     }
-    if (url.pathname === '/v1/projects' && req.method === 'GET') {
+    if (['/v1/projects', '/v1/project-summaries', '/v1/meeting-summaries'].includes(url.pathname) && req.method === 'GET') {
       return json(res, 200, { items: [] });
     }
     if (url.pathname === '/v1/system/audio/status' && req.method === 'GET') {
@@ -440,6 +442,7 @@ class Browser {
         alwaysMatch: {
           browserName: 'chrome',
           'goog:chromeOptions': {
+            ...(process.env.CI_CHROME_BINARY ? { binary: process.env.CI_CHROME_BINARY } : {}),
             args: [
               '--headless=new',
               '--disable-gpu',
@@ -454,6 +457,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -563,6 +567,12 @@ async function stop(process) {
   if (process.exitCode === null) process.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 const backendPort = await freePort();
@@ -657,6 +667,7 @@ try {
     await browser.navigate(`http://127.0.0.1:${vitePort}/#settings`);
     await waitText(browser, ['Microfono attivo: Microsoft Teams', 'Active microphone: Microsoft Teams'], 16000, true);
     await waitText(browser, ['Notifiche: unknown', 'Notifications: unknown'], 8000, true);
+    await waitText(browser, ['Tentativi: 3', 'Attempts: 3'], 8000, true);
     await checkpoint(browser, '05-detection-diagnostics');
     await browser.clickButton(['Apri Barra dei menu di macOS', 'Open macOS Menu Bar settings']);
     await browser.clickButton(['Impostazioni notifiche macOS', 'macOS notification settings']);

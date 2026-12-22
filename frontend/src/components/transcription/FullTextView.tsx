@@ -2,10 +2,16 @@ import { useState, useMemo, useCallback } from 'react';
 import { Button } from '../ui/Button';
 import { Search, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { TranscriptionSegment } from '../../api/apiClient';
+import { useTranslation } from '../../i18n/i18n';
+import { speakerDisplay } from '../../utils/speakerPresentation';
+import PagedFullTextView from './PagedFullTextView';
+import type { PagedTranscript } from './useTurnQueries';
 
 interface FullTextViewProps {
   segments: TranscriptionSegment[];
   speakerMappings: Array<{ speaker_cluster: string; display_name?: string | null }>;
+  paged?: PagedTranscript;
+  onRefresh?: () => Promise<void>;
 }
 
 interface Paragraph {
@@ -29,7 +35,14 @@ const SPEAKER_TEXT_COLORS = [
 
 const PARAGRAPHS_PER_PAGE = 12;
 
-export default function FullTextView({ segments, speakerMappings }: FullTextViewProps) {
+export default function FullTextView(props: FullTextViewProps) {
+  return props.paged
+    ? <PagedFullTextView key={props.paged.id + ':' + props.paged.index.revision} source={props.paged} onRefresh={props.onRefresh} />
+    : <LegacyFullTextView {...props} />;
+}
+
+function LegacyFullTextView({ segments, speakerMappings }: FullTextViewProps) {
+  const { lang } = useTranslation();
   const [currentPage, setCurrentPage] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
@@ -39,7 +52,7 @@ export default function FullTextView({ segments, speakerMappings }: FullTextView
     const map: Record<string, string> = {};
     let colorIndex = 0;
     segments.forEach((seg) => {
-      const spk = seg.speaker_label || 'unknown';
+      const spk = seg.speaker_group || seg.provider_speaker || seg.speaker_label || 'unknown';
       if (!map[spk]) {
         map[spk] = SPEAKER_TEXT_COLORS[colorIndex % SPEAKER_TEXT_COLORS.length];
         colorIndex++;
@@ -55,9 +68,9 @@ export default function FullTextView({ segments, speakerMappings }: FullTextView
     let currentPar: Paragraph | null = null;
 
     segments.forEach((seg) => {
-      const mapping = speakerMappings.find((m) => m.speaker_cluster === seg.speaker_label);
-      const speakerName = mapping?.display_name || seg.speaker_name || seg.speaker_label || 'Speaker';
-      const label = seg.speaker_label || 'unknown';
+      const speaker = speakerDisplay(seg, speakerMappings, [], lang === 'it' ? 'it' : 'en');
+      const speakerName = speaker.label;
+      const label = speaker.key || `unknown-${seg.id}`;
 
       if (currentPar && currentPar.speakerLabel === label) {
         currentPar.text += ' ' + seg.text;
@@ -79,7 +92,7 @@ export default function FullTextView({ segments, speakerMappings }: FullTextView
       list.push(currentPar);
     }
     return list;
-  }, [segments, speakerMappings]);
+  }, [segments, speakerMappings, lang]);
 
   const totalPages = Math.max(1, Math.ceil(paragraphs.length / PARAGRAPHS_PER_PAGE));
 

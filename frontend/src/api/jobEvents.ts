@@ -1,4 +1,5 @@
 import { ApiClient, type TranscriptionJob } from './apiClient';
+import { observeWorkspaceJob } from './workspaceInvalidation';
 
 export const TERMINAL_JOB_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 const RECOVERY_RECONNECT_DELAY_MS = 5000;
@@ -58,6 +59,7 @@ export function followJobEvents(jobId: string, options: JobEventFollowerOptions)
       ...job,
       progress_detail: job.event_payload ?? job.progress_detail,
     };
+    observeWorkspaceJob(normalized);
     options.onUpdate(normalized);
     if (TERMINAL_JOB_STATUSES.has(normalized.status)) {
       options.onTerminal?.(normalized);

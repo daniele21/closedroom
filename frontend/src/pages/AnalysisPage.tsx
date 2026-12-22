@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { ApiClient, AnalysisTemplate, Transcription } from '../api/apiClient';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
+import DocumentResults from '../components/workspace/DocumentResults';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Select } from '../components/ui/Select';
@@ -45,11 +46,21 @@ interface AnalysisResult {
   [key: string]: any;
 }
 
-export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMode = false }: AnalysisPageProps) {
+export default function AnalysisPage({ detailId, navigateTo, demoMode = false }: AnalysisPageProps) {
+  // The query belongs to this workspace visit, never URL, history or storage.
+  const [documentFilter, setDocumentFilter] = useState('');
+  if (demoMode) return <TourAnalysisResult />;
+  if (!detailId || detailId.startsWith('run/') || detailId.startsWith('document/')) {
+    return <DocumentResults filter={documentFilter} onFilter={setDocumentFilter} key={detailId} route={detailId} navigateTo={navigateTo} />;
+  }
+  return <AnalysisEditor key={detailId} detailId={detailId} navigateTo={navigateTo} />;
+}
+
+function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'history' | 'import'>('history');
+  const [activeTab, setActiveTab] = useState<'history' | 'import'>(detailId === 'import-file' ? 'import' : 'history');
   const [transcriptions, setTranscriptions] = useState<Transcription[]>([]);
   const [selectedTranscriptionId, setSelectedTranscriptionId] = useState('');
   
@@ -136,29 +147,26 @@ export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMo
   });
 
   useEffect(() => {
-    if (demoMode) return;
     loadTranscriptions();
     loadTemplates();
     loadSettings();
-  }, [demoMode]);
+  }, []);
 
-  // Preselected transcription from URL/Router Detail
   useEffect(() => {
-    if (demoMode) return;
-    if (detailId) {
-      // Find if we have loaded it
-      setSelectedTranscriptionId(detailId);
-      
-      // Proactively fetch and check if it already has an analysis
-      ApiClient.getTranscription(detailId).then((tr) => {
-        if (tr.analysis) {
-          setAnalysisResult(tr.analysis.result || tr.analysis);
-        }
-      }).catch(() => {});
-    }
-  }, [demoMode, detailId, transcriptions]);
+    if (!detailId || detailId === 'history' || detailId === 'import-file') return;
+    setSelectedTranscriptionId(detailId);
+  }, [detailId]);
 
-
+  useEffect(() => {
+    if (!selectedTranscriptionId || selectedTranscriptionId !== detailId || activeTab !== 'history') return;
+    let current = true;
+    ApiClient.getTranscription(selectedTranscriptionId).then((tr) => {
+      if (current && tr.analysis) setAnalysisResult(tr.analysis.result || tr.analysis);
+    }).catch(() => {
+      if (current) setSelectedTranscriptionId('');
+    });
+    return () => { current = false; };
+  }, [activeTab, detailId, selectedTranscriptionId]);
 
   const handleImportFile = (file: File) => {
     setImportedFile(file);
@@ -326,14 +334,15 @@ export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMo
     return !importedFile;
   };
 
-  if (demoMode) return <TourAnalysisResult />;
-
   return (
     <div className="flex flex-col gap-6">
+      <Button className="self-start" size="sm" variant="ghost" onClick={() => navigateTo('analysis')}>
+        ← {lang === 'it' ? 'Documenti' : 'Documents'}
+      </Button>
       <div className="border-b border-border-subtle pb-3">
         <span className="text-xs font-bold text-accent tracking-widest uppercase">{t('analysis.title')}</span>
-        <h2 className="text-2xl font-bold text-text-primary mt-1">{t('analysis.panelTitle')}</h2>
-        <p className="text-xs text-text-secondary mt-1">{t('analysis.panelDesc')}</p>
+        <h2 className="text-2xl font-bold text-text-primary mt-1">{activeTab === 'import' ? t('analysis.analyzeFile') : t('analysis.panelTitle')}</h2>
+        <p className="text-xs text-text-secondary mt-1">{activeTab === 'import' ? t('analysis.fileEffect') : t('analysis.panelDesc')}</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -344,6 +353,7 @@ export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMo
             <div className="flex bg-bg-surface border border-border-subtle rounded-lg p-0.5 gap-1 w-full select-none text-xs">
               <button
                 type="button"
+                aria-pressed={activeTab === 'history'}
                 onClick={() => setActiveTab('history')}
                 className={`flex-1 py-1.5 rounded-md text-center font-semibold cursor-pointer transition-colors ${
                   activeTab === 'history' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -353,6 +363,7 @@ export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMo
               </button>
               <button
                 type="button"
+                aria-pressed={activeTab === 'import'}
                 onClick={() => setActiveTab('import')}
                 className={`flex-1 py-1.5 rounded-md text-center font-semibold cursor-pointer transition-colors ${
                   activeTab === 'import' ? 'bg-accent text-white' : 'text-text-secondary hover:text-text-primary'
@@ -398,6 +409,16 @@ export default function AnalysisPage({ detailId, navigateTo: _navigateTo, demoMo
                         <span className="font-medium text-text-muted">{t('analysis.selectedTokens') || 'Token stimati:'}</span>
                         <strong className="text-accent font-bold">{tokenCount}</strong>
                       </div>
+                      {selectedTr.recording_id && (
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('meeting', selectedTr.recording_id)}
+                          data-analysis-open-meeting="true"
+                          className="mt-2 inline-flex items-center justify-center rounded-lg border border-border-subtle bg-bg-elevated px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-border-focus hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+                        >
+                          {lang === 'it' ? 'Apri il meeting completo' : 'Open full meeting'}
+                        </button>
+                      )}
                     </div>
                   );
                 })()}

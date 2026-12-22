@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import './test_browser_fixture_locale.mjs';
 
 const root = path.resolve(process.cwd());
 const canonicalEvidenceRoot = path.resolve(
@@ -88,6 +89,17 @@ async function runJourney({ script, env }) {
   }
 }
 
+const failures = [];
 for (const journey of journeys) {
-  await runJourney(journey);
+  try {
+    await runJourney(journey);
+  } catch (error) {
+    failures.push({ script: journey.script, detection: journey.env.CLOSEDROOM_MEETING_DETECTION_E2E === '1', error: String(error.message || error) });
+  }
+}
+if (failures.length) {
+  console.error(JSON.stringify({ status: 'FAIL', passed: journeys.length - failures.length, total: journeys.length, failures }));
+  process.exitCode = 1;
+} else {
+  console.log(`PASS all ${journeys.length} browser FULL_MEDIA journeys`);
 }

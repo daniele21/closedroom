@@ -1,3 +1,5 @@
+import { invalidateTranscript, observeWorkspaceJob, observeWorkspaceJobs, onWorkspaceMutation } from "./workspaceInvalidation";
+
 export interface HealthResponse {
   ok: boolean;
   server: string;
@@ -150,9 +152,59 @@ export interface TranscriptionJob {
   updated_at: number;
 }
 
-export interface ActivityJob extends TranscriptionJob {
+export type DiarizationBenchmarkEngine = 'community-1' | 'nemotron3-fast128' | 'nemotron3-compact';
+
+export interface DiarizationBenchmarkRun {
+  key: DiarizationBenchmarkEngine;
+  engine: string;
+  preset: string | null;
+  status: 'completed' | 'failed';
+  elapsed_seconds?: number;
+  speed_vs_realtime?: number | null;
+  clusters?: number;
+  error_type?: string;
+  preview?: Array<{ speaker: string; start: number; end: number }>;
+  preview_truncated?: boolean;
+}
+
+export interface DiarizationTimelineWindow {
+  schema_version: number;
+  start_seconds: number;
+  end_seconds: number;
+  range_start_seconds: number;
+  range_end_seconds: number;
+  runs: Array<{
+    key: DiarizationBenchmarkEngine;
+    status: 'completed' | 'failed';
+    partial: boolean;
+    segments: Array<{ speaker: string; start: number; end: number }>;
+    speakers?: Array<{ speaker: string; first_start: number; in_window: boolean }>;
+  }>;
+}
+
+export interface DiarizationBenchmarkResult {
+  schema_version: number;
+  scope: 'sample' | 'full' | 'range';
+  range_start_seconds?: number;
+  range_end_seconds?: number;
+  track_id: string;
+  audio_seconds: number | null;
+  preview_seconds: number;
+  runs: DiarizationBenchmarkRun[];
+  reference_scored: boolean;
+}
+
+export type ActivityFailureCode =
+  | 'ffmpeg_incompatible'
+  | 'audio_unreadable'
+  | 'audio_not_finalized'
+  | 'resources_unavailable'
+  | 'unknown';
+
+export interface ActivityJob extends Omit<TranscriptionJob, 'error' | 'result'> {
   source_label?: string | null;
   parent_job_id?: string | null;
+  failure_code?: ActivityFailureCode | null;
 }
 
 export interface ActivitySnapshot {
@@ -190,6 +242,7 @@ export interface ASRTrackProgress {
   schema_version: number;
   kind: 'asr_track_progress';
   phase: string;
+  attempt?: number;
   track_id?: string | null;
   track_label?: string | null;
   track_index: number;
@@ -252,6 +305,10 @@ export interface AnalysisRun {
   prompt_version: string;
   input_hash: string;
   status: string;
+  speaker_source_validity?: {
+    status: 'current' | 'stale' | 'unverifiable';
+    reason?: 'speaker_attribution_changed' | 'legacy_without_speaker_provenance' | null;
+  };
   result?: any;
   result_markdown?: string | null;
   source_ids?: string[];
@@ -301,6 +358,13 @@ export interface ProjectItem {
   analysis_runs?: AnalysisRun[];
 }
 
+export interface ProjectSummary {
+  name: string;
+  is_unassigned: boolean;
+  meeting_count: number;
+  latest_meeting_at: string | null;
+}
+
 export interface Project {
   name: string;
   is_unassigned: boolean;
@@ -325,12 +389,73 @@ export interface TranscriptionSegment {
   speaker_label?: string;
   speaker_name?: string;
   provider_speaker?: string;
+  speaker_group?: string;
   pause_before?: number;
   speech_rate_wpm?: number;
   energy?: 'low' | 'medium_low' | 'medium' | 'high' | string | null;
   overlap?: boolean;
   words?: Array<{ word: string; start: number; end: number }>;
 }
+
+export interface SpeakerClip {
+  track_id: string;
+  start: number;
+  end: number;
+  kind: 'transcript' | 'diarization';
+  overlap: boolean;
+}
+
+export interface SpeakerTimelineWindow {
+  recording_id: string;
+  transcription_id: string;
+  start: number;
+  end: number;
+  intervals: Array<{
+    cluster: string;
+    track_id: string;
+    start: number;
+    end: number;
+    origin: 'diarization' | 'transcript';
+    overlap: boolean;
+    playable: boolean;
+  }>;
+  coverage: 'diarization' | 'transcript' | 'mixed' | 'none';
+  window_coverage?: 'diarization' | 'transcript' | 'mixed' | 'none';
+  duration_seconds?: number | null;
+  duration_source?: 'recording' | 'recording_clock' | 'evidence' | 'unknown';
+  max_evidence_end_seconds?: number | null;
+  total_interval_count?: number;
+  overview_bucket_count?: number;
+  overview?: Array<{
+    cluster: string;
+    bins: number[];
+    interval_count: number;
+    first_start: number | null;
+    playable_count: number;
+  }>;
+  truncated: boolean;
+  has_audio: boolean;
+}
+
+export interface SpeakerReviewInfo {
+  fingerprint: string;
+  undo: { revision_id: string } | null;
+}
+
+export interface SpeakerReviewSamples {
+  recording_id: string;
+  transcription_id: string;
+  speakers: Array<{ speaker_cluster: string; samples: SpeakerClip[] }>;
+}
+
+export type SpeakerReviewAction = {
+  action: 'rename' | 'confirm' | 'merge' | 'exclude' | 'restore' | 'reassign_turn';
+  cluster: string;
+  target?: string;
+  name?: string;
+  segment_id?: number;
+  expected_fingerprint: string;
+};
 
 export interface AudioIntelligenceEvent {
   start: number;
@@ -437,6 +562,48 @@ export type {
 import type { VisualIntelligenceResponse, VisualIntelligenceResponseV2 } from './visualIntelligence';
 
 
+export interface TranscriptTurnIndex {
+  revision: string;
+  segment_count: number;
+  is_merged: boolean;
+  group_counts: Record<string, number>;
+  raw_clusters: string[];
+  last_end: number;
+  word_count: number;
+  speaker_labels: string[];
+  source_track_labels: string[];
+  has_audio_data: boolean;
+  has_timed_text: boolean;
+  has_generic_speaker: boolean;
+  has_verified_diarization: boolean;
+  fingerprint: string;
+}
+
+export interface TurnPage { revision: string; page: number; total: number; items: TranscriptionSegment[] }
+export interface TurnSearch { revision: string; total: number; ends: number[]; pages?: TurnPage[] }
+export interface TurnLocation { page: number; segment_id: number | null; anchored: boolean }
+export interface TurnContext { excerpt: string; speakers: string[]; start: number | null; end: number | null }
+export interface ParagraphFragment {
+  ordinal: number;
+  speaker_key: string;
+  speaker_name: string;
+  speaker_kind: 'literal' | 'unknown' | 'unattributed';
+  color_index: number;
+  continuation: 0 | 1 | boolean;
+  text: string;
+  before_text: string;
+  after_text: string;
+}
+export interface ParagraphPage {
+  revision: string;
+  page: number;
+  total: number;
+  word_count: number;
+  items: ParagraphFragment[];
+}
+export interface TurnLocations { revision: string; items: TurnLocation[] }
+export interface TurnContexts { revision: string; items: TurnContext[] }
+
 export interface Transcription {
   id: string;
   timestamp: string;
@@ -445,6 +612,7 @@ export interface Transcription {
   audio_filename: string;
   text: string;
   segments?: TranscriptionSegment[];
+  turn_index?: TranscriptTurnIndex;
   stats?: {
     outcome_status?: 'completed' | 'completed_with_warnings' | string;
     diagnostics?: EnrichmentDiagnostic[];
@@ -496,6 +664,8 @@ export interface Transcription {
         temporal_support_seconds?: number;
         margin?: number;
         transcript_segment_count?: number;
+        speaker_group?: string;
+        merged_into?: string;
       }>;
     };
     [key: string]: unknown;
@@ -553,6 +723,9 @@ export interface MenuBarStatus {
   meeting_detection?: {
     enabled: boolean;
     capability: string;
+    reason?: string;
+    suggestion_active?: boolean;
+    notification_delivery?: { state: string; attempts: number };
     notifications: string;
     notification_available?: boolean;
     notification_error?: string | null;
@@ -566,6 +739,16 @@ export interface Settings {
   meeting_detection_enabled?: boolean;
   transcriptions_dir: string;
   recordings_dir: string;
+  /** Requested destination only. GCS is NOT enabled until the backend reports it as effective. */
+  storage_preference?: 'local' | 'gcs';
+  storage_effective_mode?: 'local' | 'gcs';
+  storage_capability?: 'preparation_only';
+  gcs_project_id?: string;
+  gcs_bucket_name?: string;
+  gcs_region?: string;
+  gcs_configuration_complete?: boolean;
+  audio_local_retention_days?: 7 | 14 | 30;
+  audio_auto_cleanup_enabled?: boolean;
   asr_provider?: 'local' | 'speechmatics' | string;
   speechmatics_api_key?: string;
   speechmatics_api_key_configured?: boolean;
@@ -597,6 +780,8 @@ export interface Settings {
   meeting_auto_analysis?: boolean;
   meeting_default_pipeline?: string;
   speaker_diarization_enabled?: boolean;
+  speaker_diarization_engine?: "fluidaudio-community-1" | "nemotron3-coreml";
+  speaker_diarization_nemotron_preset?: "fast128" | "c128-split-w8a8";
   speaker_diarization_minimum_overlap?: number;
   visual_intelligence_enabled?: boolean;
   visual_llm_model?: string;
@@ -652,9 +837,18 @@ async function ensureSession(): Promise<void> {
       if (!response.ok) {
         throw new Error(`Session bootstrap failed: HTTP ${response.status}`);
       }
+    }).catch(error => {
+      sessionPromise = null;
+      throw error;
     });
   }
   return sessionPromise;
+}
+
+export class ApiResponseError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
 }
 
 async function request(url: string, options: RequestInit = {}, retrying = false): Promise<Response> {
@@ -662,9 +856,13 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
     await ensureSession();
   }
   const response = await fetch(url, { ...options, credentials: options.credentials ?? 'same-origin' });
-  if (response.ok) return response;
+  if (response.ok) {
+    onWorkspaceMutation(url, (options.method || "GET").toUpperCase());
+    return response;
+  }
   if (response.status === 401 && !isPublicRequest(url) && !retrying) {
     sessionPromise = null;
+    // Session renewal on the same local origin is not a workspace switch.
     await ensureSession();
     return request(url, options, true);
   }
@@ -679,7 +877,7 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
       detail = bodyText;
     }
   }
-  throw new Error(detail);
+  throw new ApiResponseError(response.status, detail);
 }
 
 export const ApiClient = {
@@ -753,12 +951,24 @@ export const ApiClient = {
     return (await request('/v1/recordings')).json();
   },
 
-  async getRecording(recordingId: string): Promise<Recording> {
-    return (await request(`/v1/recordings/${recordingId}`)).json();
+  async getRecording(recordingId: string, signal?: AbortSignal): Promise<Recording> {
+    return (await request(`/v1/recordings/${recordingId}`, { signal })).json();
   },
 
   async listProjects(): Promise<{ items: Project[] }> {
     return (await request('/v1/projects')).json();
+  },
+
+  async listProjectSummaries(signal?: AbortSignal): Promise<{ items: ProjectSummary[] }> {
+    return (await request('/v1/project-summaries', { signal })).json();
+  },
+
+  async getProjectOverview(name: string, signal?: AbortSignal): Promise<{ project: Project }> {
+    return (await request(`/v1/project-overview?name=${encodeURIComponent(name)}`, { signal })).json();
+  },
+
+  async listMeetingSummaries(limit = 50, signal?: AbortSignal): Promise<{ items: Meeting[] }> {
+    return (await request(`/v1/meeting-summaries?limit=${limit}`, { signal })).json();
   },
 
   async recordingAudio(recordingId: string): Promise<Blob> {
@@ -769,12 +979,12 @@ export const ApiClient = {
     return (await request(`/v1/recordings/${recordingId}/project`)).json();
   },
 
-  async recordingIntelligence(recordingId: string): Promise<AudioIntelligence> {
-    return (await request(`/v1/recordings/${recordingId}/intelligence`)).json();
+  async recordingIntelligence(recordingId: string, signal?: AbortSignal): Promise<AudioIntelligence> {
+    return (await request(`/v1/recordings/${recordingId}/intelligence`, { signal })).json();
   },
 
-  async transcriptionSourceData(limit = 100): Promise<TranscriptionSourceData> {
-    return (await request(`/v1/transcription/source-data?limit=${limit}`)).json();
+  async transcriptionSourceData(limit = 100, includeRecordings = true, signal?: AbortSignal): Promise<TranscriptionSourceData> {
+    return (await request(`/v1/transcription/source-data?limit=${limit}&compact=true&include_recordings=${includeRecordings}`, { signal })).json();
   },
 
   async asrProviders(): Promise<any> {
@@ -928,6 +1138,72 @@ export const ApiClient = {
     })).json();
   },
 
+  async createDiarizationBenchmark(
+    recordingId: string,
+    payload: { engines: DiarizationBenchmarkEngine[]; scope: 'sample' | 'full' | 'range'; start_seconds?: number; end_seconds?: number },
+  ): Promise<TranscriptionJob> {
+    return (await request(`/v1/recordings/${encodeURIComponent(recordingId)}/diarization-benchmarks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })).json();
+  },
+
+  async getDiarizationBenchmarkTimeline(
+    recordingId: string, jobId: string, startSeconds: number, endSeconds: number,
+  ): Promise<DiarizationTimelineWindow> {
+    const params = new URLSearchParams({
+      start_seconds: String(startSeconds), end_seconds: String(endSeconds),
+    });
+    return (await request(`/v1/recordings/${encodeURIComponent(recordingId)}/diarization-benchmarks/${encodeURIComponent(jobId)}/timeline?${params}`)).json();
+  },
+
+  async listDiarizationBenchmarks(recordingId: string): Promise<{ items: TranscriptionJob[] }> {
+    return (await request(`/v1/recordings/${encodeURIComponent(recordingId)}/diarization-benchmarks`)).json();
+  },
+
+  async createCommunityOneReview(transcriptionId: string): Promise<TranscriptionJob> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(transcriptionId)}/diarization-reviews`, {
+      method: 'POST',
+    })).json();
+  },
+
+  async listCommunityOneReviews(transcriptionId: string): Promise<{
+    items: TranscriptionJob[];
+    undo: { revision_id: string } | null;
+  }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(transcriptionId)}/diarization-reviews`)).json();
+  },
+
+  async previewCommunityOneReview(transcriptionId: string, jobId: string): Promise<{
+    engine: string;
+    assigned_segments: number;
+    changed_segments: number;
+    cluster_count: number;
+    examples: Array<{
+      start: number; end: number; text: string; before: string; after: string;
+    }>;
+  }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(transcriptionId)}/diarization-reviews/${encodeURIComponent(jobId)}/preview`)).json();
+  },
+
+  async applyCommunityOneReview(transcriptionId: string, jobId: string): Promise<{
+    transcription: Transcription; revision_id: string;
+  }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(transcriptionId)}/diarization-reviews/${encodeURIComponent(jobId)}/apply`, {
+      method: 'POST',
+    })).json();
+  },
+
+  async undoCommunityOneReview(transcriptionId: string, revisionId: string): Promise<{
+    transcription: Transcription;
+  }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(transcriptionId)}/diarization-reviews/undo`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision_id: revisionId }),
+    })).json();
+  },
+
   async createDiarizationJob(transcriptionId: string, payload: {
     provider: 'local' | 'speechmatics' | string;
     speechmatics_region?: string;
@@ -945,11 +1221,15 @@ export const ApiClient = {
   },
 
   async listActivities(signal?: AbortSignal): Promise<ActivitySnapshot> {
-    return (await request('/v1/activities', { signal })).json();
+    const snapshot: ActivitySnapshot = await (await request('/v1/activities', { signal })).json();
+    observeWorkspaceJobs(snapshot.items || []);
+    return snapshot;
   },
 
   async getJob(jobId: string): Promise<TranscriptionJob> {
-    return (await request(`/v1/jobs/${jobId}`)).json();
+    const job: TranscriptionJob = await (await request(`/v1/jobs/${jobId}`)).json();
+    observeWorkspaceJob(job);
+    return job;
   },
 
   async cancelJob(jobId: string): Promise<TranscriptionJob> {
@@ -1089,12 +1369,12 @@ export const ApiClient = {
     await request(`/v1/meetings/${encodeURIComponent(recordingId)}`, { method: 'DELETE' });
   },
 
-  async getMeeting(recordingId: string): Promise<Meeting> {
-    return (await request(`/v1/meetings/${recordingId}`)).json();
+  async getMeeting(recordingId: string, signal?: AbortSignal): Promise<Meeting> {
+    return (await request(`/v1/meetings/${recordingId}`, { signal, headers: { "X-ClosedRoom-Turn-Index": "1" } })).json();
   },
 
-  async getMeetingDiagnostics(recordingId: string): Promise<MeetingDiagnostics> {
-    return (await request(`/v1/meetings/${recordingId}/diagnostics`)).json();
+  async getMeetingDiagnostics(recordingId: string, signal?: AbortSignal): Promise<MeetingDiagnostics> {
+    return (await request(`/v1/meetings/${recordingId}/diagnostics`, { signal })).json();
   },
 
   async selectDirectory(): Promise<{ path: string | null; error?: string }> {
@@ -1105,12 +1385,48 @@ export const ApiClient = {
     return (await request('/v1/system/select-file', { method: 'POST' })).json();
   },
 
-  async listTranscriptions(page = 1, limit = 10): Promise<{ items: Transcription[]; total: number; page: number; limit: number }> {
-    return (await request(`/v1/transcriptions?page=${page}&limit=${limit}`)).json();
+  async listTranscriptions(page = 1, limit = 10, compact = false, signal?: AbortSignal): Promise<{ items: Transcription[]; total: number; page: number; limit: number }> {
+    return (await request(`/v1/transcriptions?page=${page}&limit=${limit}${compact ? "&compact=true" : ""}`, { signal })).json();
   },
 
-  async getTranscription(id: string): Promise<Transcription> {
-    return (await request(`/v1/transcriptions/${id}`)).json();
+  async transcriptPage(id: string, revision: string, page: number, signal?: AbortSignal): Promise<TurnPage> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns?page=${page}&revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async searchTranscriptTurns(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query, include_pages: true }), signal,
+    })).json();
+  },
+
+  async locateTranscriptTurns(id: string, revision: string, timestamps: number[], marker: boolean, signal?: AbortSignal): Promise<TurnLocations> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/locate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, timestamps, marker }), signal,
+    })).json();
+  },
+
+  async transcriptContexts(id: string, revision: string, timestamps: number[], signal?: AbortSignal): Promise<TurnContexts> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/contexts`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, timestamps }), signal,
+    })).json();
+  },
+
+  async transcriptParagraphPage(id: string, revision: string, page: number, signal?: AbortSignal): Promise<ParagraphPage> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs?page=${page}&revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async searchTranscriptParagraphs(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query }), signal,
+    })).json();
+  },
+
+  async transcriptPlainText(id: string, revision: string, signal?: AbortSignal): Promise<{ revision: string; text: string }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/text?revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async getTranscription(id: string, signal?: AbortSignal, paged = false): Promise<Transcription> {
+    return (await request(`/v1/transcriptions/${id}`, { signal, headers: paged ? { "X-ClosedRoom-Turn-Index": "1" } : undefined })).json();
   },
 
   async deleteTranscription(id: string): Promise<{ ok: boolean }> {
@@ -1129,20 +1445,20 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions/${id}/split`, { method: 'POST' })).json();
   },
 
-  async recordingVisualFrames(recordingId: string): Promise<{ items: RecordingVisualFrame[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/visual-frames`)).json();
+  async recordingVisualFrames(recordingId: string, signal?: AbortSignal, countOnly = false): Promise<{ items: RecordingVisualFrame[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/visual-frames${countOnly ? "?count_only=true" : ""}`, { signal })).json();
   },
 
   async captureDisplays(): Promise<{ displays: CaptureDisplay[]; reason?: string | null }> {
     return (await request('/v1/capture/displays')).json();
   },
 
-  async recordingScreenshots(recordingId: string): Promise<{ items: RecordingScreenshot[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/screenshots`)).json();
+  async recordingScreenshots(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingScreenshot[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/screenshots`, { signal })).json();
   },
 
-  async recordingNotes(recordingId: string): Promise<{ items: RecordingNote[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/notes`)).json();
+  async recordingNotes(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingNote[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/notes`, { signal })).json();
   },
 
   async recordingNoteAnchor(recordingId: string): Promise<{
@@ -1206,24 +1522,56 @@ export const ApiClient = {
     await request(`/v1/recordings/${recordingId}/screenshots/${screenshotId}`, { method: 'DELETE' });
   },
 
+  async autoLinkVerifiedSpeakers(id: string, paged = false): Promise<{
+    status: 'linked' | 'undo_pending' | 'no_timed_text' | 'no_verified_diarization' | 'no_safe_matches' | 'suppressed';
+    linked_segments: number;
+    transcription?: Transcription;
+    revision_id?: string;
+  }> {
+    const result = await (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/auto-link`, {
+      method: 'POST', headers: paged ? { 'X-ClosedRoom-Turn-Index': '1' } : undefined,
+    })).json();
+    if (result.status === 'linked') invalidateTranscript(id);
+    return result;
+  },
+
+  async getSpeakerReview(id: string): Promise<SpeakerReviewInfo> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review`)).json();
+  },
+
+  async getSpeakerTimeline(
+    transcriptionId: string, start: number, end: number, signal?: AbortSignal,
+  ): Promise<SpeakerTimelineWindow> {
+    const params = new URLSearchParams({ start: String(start), end: String(end) });
+    return (await request(
+      `/v1/transcriptions/${encodeURIComponent(transcriptionId)}/speaker-review/timeline?${params}`,
+      { signal },
+    )).json();
+  },
+
+  async getSpeakerReviewSamples(id: string): Promise<SpeakerReviewSamples> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/samples`)).json();
+  },
+
+  async commitSpeakerReview(id: string, action: SpeakerReviewAction, paged = false): Promise<{ transcription: Transcription; revision_id: string }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(paged ? { 'X-ClosedRoom-Turn-Index': '1' } : {}) }, body: JSON.stringify(action),
+    })).json();
+  },
+
+  async undoSpeakerReview(id: string, revisionId: string, paged = false): Promise<{ transcription: Transcription }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/undo`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(paged ? { 'X-ClosedRoom-Turn-Index': '1' } : {}) },
+      body: JSON.stringify({ revision_id: revisionId }),
+    })).json();
+  },
+
   async updateTranscriptionSpeakers(id: string, names: Record<string, string>): Promise<Transcription> {
     return (await request(`/v1/transcriptions/${id}/speakers`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ names }),
     })).json();
-  },
-
-  async testAudioRoute(): Promise<any> {
-    return (await request('/v1/system/audio/activate', { method: 'POST' })).json();
-  },
-
-  async testAudioRestore(): Promise<any> {
-    return (await request('/v1/system/audio/restore', { method: 'POST' })).json();
-  },
-  
-  async getAudioRouteStatus(): Promise<any> {
-    return (await request('/v1/system/audio/status')).json();
   },
 
   async getActiveRecording(): Promise<{

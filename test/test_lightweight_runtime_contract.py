@@ -26,9 +26,13 @@ class LightweightRuntimeContractTests(unittest.TestCase):
         source = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
 
         self.assertIn("lazy(() => import('./pages/MeetingDetailPage'))", source)
-        self.assertIn("lazy(() => import('./pages/RecordingPage'))", source)
+        # The retired detail page must never be loaded; recording setup is
+        # the intentionally eager primary action, while heavy tools stay lazy.
+        self.assertNotIn("pages/RecordingPage", source)
+        self.assertIn("import NewRecordingPage from './pages/NewRecordingPage'", source)
         self.assertIn("lazy(() => import('./pages/TranscriptionPage'))", source)
-        self.assertIn("lazy(() => import('./pages/ProjectsPage'))", source)
+        self.assertIn("const loadProjectsPage = () => import('./pages/ProjectsPage')", source)
+        self.assertIn("const ProjectsPage = lazy(loadProjectsPage)", source)
         self.assertIn("lazy(() => import('./pages/AnalysisPage'))", source)
         self.assertIn("lazy(() => import('./pages/SettingsPage'))", source)
         self.assertIn("<Suspense", source)

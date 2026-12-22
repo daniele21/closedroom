@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.17",
+    "@tanstack/query-core": "5.108.9",
     "clsx": "^2.1.1",
     "lucide-react": "^0.395.0",
     "react": "^19.0.0",

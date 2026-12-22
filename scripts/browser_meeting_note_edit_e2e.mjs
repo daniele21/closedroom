@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -366,6 +367,7 @@ class Browser {
         alwaysMatch: {
           browserName: 'chrome',
           'goog:chromeOptions': {
+            ...(process.env.CI_CHROME_BINARY ? { binary: process.env.CI_CHROME_BINARY } : {}),
             args: [
               '--headless=new',
               '--disable-gpu',
@@ -380,6 +382,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -563,13 +566,51 @@ try {
   await waitText(browser, ['Verified notes review'], 30000, true);
   await waitText(browser, ['Alex validates the release']);
   await waitText(browser, ['Revision 1', 'Revisione 1']);
+  const notesAndSource = await browser.execute(`
+    const notes = document.querySelector('[data-meeting-notes-workspace="true"]');
+    const companion = document.querySelector('[data-meeting-transcript-companion="true"]');
+    const text = companion?.textContent || '';
+    const full = Array.from(companion?.querySelectorAll('button') || [])
+      .some((button) => /Open full|Apri completa/i.test(button.textContent || ''));
+    return { notes: Boolean(notes), companion: Boolean(companion), transcript: text.includes('Release validation review'), expand: full };
+  `);
+  if (!notesAndSource.notes || !notesAndSource.companion || !notesAndSource.transcript || !notesAndSource.expand) {
+    throw new Error(`Ready Meeting lacks synchronized notes/transcript companion: ${JSON.stringify(notesAndSource)}`);
+  }
   await checkpoint(browser, '01-evidence-ready');
+
+  await browser.clickButton(['Open full', 'Apri completa']);
+  let sourceFocus = false;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    sourceFocus = await browser.execute(`
+      const tab = document.querySelector('#meeting-tab-transcript');
+      return tab?.getAttribute('aria-selected') === 'true' && document.activeElement === tab;
+    `);
+    if (sourceFocus) break;
+    await sleep(100);
+  }
+  if (!sourceFocus) throw new Error('Notes companion did not transfer keyboard focus to the full transcript tab');
+  await checkpoint(browser, '01a-full-transcript-focus');
+  await browser.execute(`
+    document.querySelector('#meeting-tab-analysis')?.click();
+    return true;
+  `);
+  await waitText(browser, ['Alex validates the release'], 5000, true);
 
   await browser.clickButton(['00:05 · Alex']);
   await waitText(browser, ['Audio']);
   await checkpoint(browser, '02-evidence-opens-audio');
 
-  await browser.clickButton(['Edit', 'Modifica']);
+  const editedAction = await browser.execute(`
+    const action = document.querySelector('button[data-edit-kind="action"]');
+    const decision = document.querySelector('button[data-edit-kind="decision"]');
+    if (!action || action.disabled || !decision ||
+        !['Edit action', 'Modifica azione'].includes(action.getAttribute('aria-label')) ||
+        !['Edit decision', 'Modifica decisione'].includes(decision.getAttribute('aria-label'))) return false;
+    action.click();
+    return true;
+  `);
+  if (!editedAction) throw new Error('Action and decision editors must be distinguishable');
   await browser.setValue('textarea', initialEditText);
   await checkpoint(browser, '03-editing-action');
   await browser.clickButton(['Save', 'Salva']);
