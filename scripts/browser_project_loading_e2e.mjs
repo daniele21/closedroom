@@ -1,6 +1,26 @@
 #!/usr/bin/env node
 // Synthetic high-volume catalog shared by all compared frontend builds.
 import http from 'node:http';
+import { readFileSync, statSync } from 'node:fs';
+import { resolve, sep, extname } from 'node:path';
+
+// Audit-only optional loopback static hosting, to remove Playwright interception.
+const staticRoot = process.env.UX_FIXTURE_STATIC_ROOT ? resolve(process.env.UX_FIXTURE_STATIC_ROOT) : null;
+const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+function staticAsset(url, res) {
+  if (!staticRoot) return false;
+  const path = resolve(staticRoot, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+  if (!path.startsWith(staticRoot + sep)) return false;
+  try {
+    if (!statSync(path).isFile()) return false;
+    const body = readFileSync(path);
+    res.writeHead(200, { 'content-type': mime[extname(path)] || 'application/octet-stream',
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; media-src 'self' blob:",
+      'content-length': body.length });
+    res.end(body);
+    return true;
+  } catch { return false; }
+}
 
 const PROJECTS = 10;
 const MEETINGS_PER_PROJECT = 10;
@@ -112,7 +132,8 @@ const server = http.createServer((req, res) => {
       delays.set(url.searchParams.get('name'), Number(url.searchParams.get('ms')) || 0);
       return send(res, {ok: true});
     }
-    default: return send(res, {detail: `fixture route not found: ${url.pathname}`}, undefined, 404);
+    default: if (staticAsset(url, res)) return;
+      return send(res, {detail: `fixture route not found: ${url.pathname}`}, undefined, 404);
   }
 });
 server.listen(0, '127.0.0.1', () => console.log(`UX_PORT=${server.address().port}`));
