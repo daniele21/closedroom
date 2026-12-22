@@ -154,6 +154,24 @@ try {
   await evaluate(`document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').click()`);
   await assert(`location.hash === '#activities' && !!document.querySelector('[data-activities-page]')`, 'back preserves activities origin');
   await assert(`document.activeElement?.closest('[data-activity-id]')?.dataset.activityId === 'first'`, 'focus restored to first');
+  jobs = [
+    { ...fixture('first', 'failed'), failure_code: 'ffmpeg_incompatible', error: 'Traceback: /private/PRIVATE_AUDIO.wav' },
+    { ...fixture('audio', 'failed'), failure_code: 'audio_unreadable' },
+    { ...fixture('legacy', 'failed'), failure_code: 'PRIVATE_NEW_CODE' },
+  ];
+  await refresh();
+  await assert(`document.querySelector('[data-activity-id="first"] [data-activity-failure-code="ffmpeg_incompatible"]')?.innerText.includes('FFmpeg')
+    && document.querySelector('[data-activity-id="audio"] [data-activity-failure-code="audio_unreadable"]')
+    && document.querySelector('[data-activity-id="legacy"] [data-activity-failure-code="unknown"]')
+    && !document.body.innerText.includes('PRIVATE_AUDIO') && !document.body.innerText.includes('PRIVATE_NEW_CODE')`, 'bounded failure cause, recovery and safe fallback');
+  await assert(`!document.querySelector('[data-activity-id="first"] details')?.open`, 'diagnostic code collapsed by default');
+  await evaluate(`document.querySelector('[data-activity-id="first"] summary').click()`);
+  await assert(`document.querySelector('[data-activity-id="first"] details')?.open && document.querySelector('[data-activity-id="first"] details').innerText.includes('ffmpeg_incompatible')`, 'diagnostic code available without traceback');
+  await checkpoint('06c-failure-recovery');
+  await evaluate(`document.querySelector('[data-activity-id="first"] button').click()`);
+  await assert(`location.hash === '#meeting/first' && !!document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)')`, 'failed activity opens its original source');
+  await evaluate(`document.querySelector('[data-workspace-page="meeting"] section button:has(.lucide-arrow-left)').click()`);
+  await assert(`location.hash === '#activities' && document.activeElement?.closest('[data-activity-id]')?.dataset.activityId === 'first'`, 'failed activity return restores origin and focus');
   jobs = [{ ...fixture('doc', 'completed'), scope_type: 'inline_text', scope_id: 'doc-run' }];
   await refresh();
   await assert(`!!document.querySelector('[data-activity-id="doc"] button')`, 'document activity available');

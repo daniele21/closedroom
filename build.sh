@@ -184,9 +184,14 @@ FRONTEND_BUILD_HEAD="$(git -C "$SCRIPT_DIR" rev-parse HEAD)"
 python3 "$SCRIPT_DIR/scripts/generated_frontend_state.py" check \
     --root "$SCRIPT_DIR" --expected-head "$FRONTEND_BUILD_HEAD"
 
+FFMPEG_WORKSPACE=""
 restore_generated_frontend_on_exit() {
     local build_status=$?
     trap - EXIT
+    if [[ -n "$FFMPEG_WORKSPACE" ]] && ! rm -rf -- "$FFMPEG_WORKSPACE"; then
+        warn "FFmpeg staging cleanup failed; inspect temporary workspace."
+        if [[ "$build_status" -eq 0 ]]; then build_status=1; fi
+    fi
     if ! python3 "$SCRIPT_DIR/scripts/generated_frontend_state.py" restore \
         --root "$SCRIPT_DIR" --expected-head "$FRONTEND_BUILD_HEAD"; then
         warn "Generated frontend cleanup failed; inspect Git status before the next build."
@@ -268,70 +273,15 @@ ok "Native capture helper app: $NATIVE_HELPER_APP ($(du -sh "$NATIVE_HELPER_APP"
 # ── Step 2: Bundle ffmpeg ──────────────────────────────────────────────────────
 log "Step 2/5: Bundling ffmpeg..."
 
-FFMPEG_DEST="$BUILD_ASSETS/ffmpeg"
-FFMPEG_LIB_DIR="$BUILD_ASSETS/lib"
-mkdir -p "$FFMPEG_LIB_DIR"
-
-FFMPEG_SRC=$(which ffmpeg 2>/dev/null || echo "")
-if [[ -z "$FFMPEG_SRC" ]]; then
-    die "ffmpeg not found. Install it with: brew install ffmpeg"
-fi
-
-# Resolve symlink
-FFMPEG_SRC=$(python3 -c "import os; print(os.path.realpath('$FFMPEG_SRC'))")
-rm -f "$FFMPEG_DEST"
-cp "$FFMPEG_SRC" "$FFMPEG_DEST"
-chmod 755 "$FFMPEG_DEST"
-
-
-# Collect all Homebrew dylibs that ffmpeg depends on (excluding system libs)
-log "  Collecting ffmpeg dylibs..."
-collect_dylibs() {
-    local binary="$1"
-    local visited=""
-    local -a queue=("$binary")
-
-    while [[ ${#queue[@]} -gt 0 ]]; do
-        local current="${queue[0]}"
-        queue=("${queue[@]:1}")
-
-        # Skip if already visited
-        if [[ "$visited" == *"$current"* ]]; then
-            continue
-        fi
-        visited="$visited|$current"
-
-        # Get dependencies
-        while IFS= read -r dep; do
-            dep=$(echo "$dep" | awk '{print $1}' | xargs 2>/dev/null || echo "")
-            [[ -z "$dep" ]] && continue
-            # Only collect Homebrew libs (not system)
-            if [[ "$dep" == /opt/homebrew/* ]] || [[ "$dep" == /usr/local/* ]]; then
-                local dest_name
-                dest_name=$(basename "$dep")
-                if [[ -f "$dep" ]] && [[ ! -f "$FFMPEG_LIB_DIR/$dest_name" ]]; then
-                    cp "$dep" "$FFMPEG_LIB_DIR/$dest_name"
-                    queue+=("$dep")
-                fi
-            fi
-        done < <(otool -L "$current" 2>/dev/null | tail -n +2)
-    done
-}
-
-collect_dylibs "$FFMPEG_SRC"
-DYLIB_COUNT=$(ls "$FFMPEG_LIB_DIR" | wc -l | tr -d ' ')
-
-# Fix the rpath inside ffmpeg to find its dylibs relative to itself
-# All dylibs will be placed next to ffmpeg in the bundle (Contents/MacOS/)
-for dylib in "$FFMPEG_LIB_DIR"/*.dylib; do
-    dylib_name=$(basename "$dylib")
-    install_name_tool -change \
-        "/opt/homebrew/Cellar/ffmpeg/"* \
-        "@executable_path/$dylib_name" \
-        "$FFMPEG_DEST" 2>/dev/null || true
-done
-
-ok "ffmpeg bundled with $DYLIB_COUNT dylibs"
+# Use only the currently resolved FFmpeg executable and its transitive Mach-O
+# dependencies. A previous build/assets directory is never a library cache.
+FFMPEG_SRC="$(command -v ffmpeg || true)"
+[[ -n "$FFMPEG_SRC" ]] || die "ffmpeg not found. Install it with: brew install ffmpeg"
+FFMPEG_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/closedroom-ffmpeg.XXXXXX")"
+FFMPEG_STAGE="$FFMPEG_WORKSPACE/media"
+python3 "$SCRIPT_DIR/scripts/stage_ffmpeg.py" stage \
+    --source "$FFMPEG_SRC" --directory "$FFMPEG_STAGE"
+ok "Fresh private FFmpeg closure staged"
 
 # ── Step 3: Generate icon.icns ────────────────────────────────────────────────
 log "Step 3/5: Generating icon.icns..."
@@ -424,6 +374,13 @@ if [[ ! -d "$APP_PATH" ]]; then
     die "PyInstaller did not produce $APP_PATH"
 fi
 ok "App bundle: $APP_PATH"
+
+# Embed after PyInstaller, so none of its extension modules can replace the
+# privately linked FFmpeg dylibs. Keep the executable at its runtime PATH
+# location (Contents/Frameworks/ffmpeg).
+python3 "$SCRIPT_DIR/scripts/stage_ffmpeg.py" embed \
+    --directory "$FFMPEG_STAGE" --frameworks "$APP_PATH/Contents/Frameworks"
+ok "Embedded FFmpeg dependency closure"
 
 log "  Embedding native capture helper app..."
 HELPERS_DIR="$APP_PATH/Contents/Helpers"
@@ -530,6 +487,12 @@ sign_entitled "$APP_PATH/Contents/MacOS/$APP_NAME"
 sign_entitled "$APP_PATH"
 codesign --verify --strict --verbose=2 "$APP_PATH" \
     || die "codesign verification failed for $APP_PATH"
+
+# A dylib symbol/ABI failure appears only when the executable actually
+# loads audio. Run the same media gate used by packaged-app smoke against
+# the signed staging app before any DMG, installation, or finalization.
+log "  Verifying bundled FFmpeg audio decode..."
+python3 "$SCRIPT_DIR/scripts/smoke_packaged_app.py" --app "$APP_PATH" --media-only
 
 log "  Verifying native capture helper diagnostics..."
 HELPER_DIAG="$("$NATIVE_HELPER_IN_APP" diagnostics || true)"

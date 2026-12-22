@@ -6,21 +6,21 @@ Baseline: `repo-template-sw` **0.10.0**, **L2**; profiles Python/TS/macOS/local-
 
 ## Integrated baseline
 
-- Exact-head/tree-equivalent preflight, immutable finalized artifacts and packaged-app lifecycle smoke are established.
+- Exact-head/tree-equivalent preflight, immutable artifacts. FFmpeg dyld ABI failure: hotfix requires bundled decode and local ASR proof.
 - PRS-5..17: Meeting-first transcription/analysis, visual on-demand, bounded model residency, structured notes, archive search, capture priority and adaptive Today/Meeting/Projects. Dual-track audio still needs representative evidence.
 - PR #186 (`9c7f86c`): dev port 1237, isolated data, non-destructive startup; physical check pending.
 - PR #189 (`03a6d6d`): minimal Voices timeline, shared player and restore; browser FULL_MEDIA passed, installed WKWebView/real audio pending.
 - PR #183 (`9df62d0`) integrated: optional GCS preference only; effective storage stays local. Upload/restore/eviction not enabled.
 - PR #181: local voice samples, rename/merge/exclude/undo integrated; packaged WKWebView/audio/accessibility proof pending.
-- PRs #194–196/#198–200: conversation, source/person identity, scoped correction/undo, stale-note warning, synthetic 5,005-turn and legacy text-only/empty browser/Mac PASS. Real imports, performance and installed WKWebView/audio/VoiceOver pending.
+- #194–196/#198–200: conversation, identity, correction/undo, stale notes; synthetic 5,005-turn/legacy/empty browser Mac PASS. Real imports, speed, WKWebView/audio/VoiceOver pending.
 - PRS-18 tooling and target-Mac measured/AI-contention evidence suite are in place (#48/#53).
 - Release: root `VERSION=0.2.0` owns product version; app identity `ClosedRoom.app` / `com.closedroom.app` stays fixed. Final artifacts carry version/build/source SHA.
-- PRs #137–139 consolidated UI/ASR and bounded footprint audit; path/upload caches remain separate, native dependency removal awaits Mac measurements.
-- GRP-3..5 stage immutable source-identified artifacts and build/draft releases locally from exact tags; Actions release builds retired, Apple notarization mandatory.
+- #137–139: UI/ASR footprint audit; path/upload caches separate, native dependency removal pending Mac proof.
+- GRP-3..5: immutable exact-tag artifacts, local build/draft; no Actions release builds, notarization mandatory.
 
 ## Current integration state
 
-`HeavyWorkloadArbiter` owns bounded heavy work; recording reserves priority, waits at safe boundaries and releases queued work after Stop. `ResourcePolicy` fails safe; `RecordingStore` persists. The frontend shows cancellable preparation, starts the timer only after capture, and `App.tsx`/`workspace.css` own the shell.
+`HeavyWorkloadArbiter`: bounded work, recording priority at safe boundaries, queue released after Stop. `ResourcePolicy` fails safe; `RecordingStore` persists. Cancellable preparation; timer starts after capture; `App.tsx`/`workspace.css` own shell.
 
 Native retention/checkpoint recovery needs target-Mac release proof; no power-loss guarantee.
 
@@ -38,7 +38,7 @@ Still required where material:
 - subjective VoiceOver/usability and representative production ASR/LLM quality or latency only when material;
 - installed WKWebView voice journey (real dual tracks, sample playback, correction/undo, keyboard/VoiceOver) and long/legacy transcripts. Speaker-sensitive notes now derive a read-only current/stale/unverifiable status; no automatic rewrite of old notes.
 
-Public binaries additionally require Developer ID signing, notarization/stapling and Gatekeeper acceptance.
+Public binaries require Developer ID signing, notarization/stapling and Gatekeeper acceptance.
 
 ## Active workstreams
 
@@ -54,9 +54,9 @@ Public binaries additionally require Developer ID signing, notarization/stapling
 
 - Meeting Moments (#100) integrated; Mac menu/focus/hotkey/TCC remains RELEASE evidence.
 
-## Next highest-value work
+## Next work
 
-1. ACR: verificare switch reale BT/USB, gap, dual-track e permessi TCC su build installata; non dedurre la ripresa fisica dai test automatici.
+1. ACR: verificare switch BT/USB, gap, dual-track e TCC su build installata.
 2. Complete remaining PRS-18 target-Mac evidence on the exact stable candidate and promote stable source only when RELEASE/FULL evidence agrees.
 3. Run `release_build` locally with Apple authority on the exact tag; create a draft with `release_draft`.
 4. Publish GRP-6 only after exact stable source and exact qualified artifact agree; add README download links only after a real GitHub Release exists.

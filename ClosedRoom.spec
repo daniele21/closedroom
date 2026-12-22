@@ -2,11 +2,10 @@
 """
 ClosedRoom.spec — PyInstaller spec file for the ClosedRoom macOS .app bundle.
 
-Build with:
-    pyinstaller ClosedRoom.spec
-
-Or via the build script:
+Build via the canonical build script:
     ./build.sh
+
+PyInstaller alone does not embed or validate the private FFmpeg closure.
 """
 
 import shutil
@@ -60,27 +59,12 @@ if not SPEAKER_DIARIZATION_HELPER.exists():
         "Run: ./build.sh"
     )
 
-ffmpeg_bin = BUILD_ASSETS / "ffmpeg"
-if not ffmpeg_bin.exists():
-    raise FileNotFoundError(
-        f"Static ffmpeg not found at {ffmpeg_bin}.\n"
-        "Run: ./build.sh  to download and bundle it."
-    )
-
-# ── Collect binaries: diarization helper + ffmpeg ────────────────────────────────────
-
+# FFmpeg is embedded by build.sh *after* PyInstaller. Collecting its dylibs
+# here would merge their basename namespace with Python extension dependencies
+# and can silently produce a different ABI than its executable expects.
 extra_binaries = [
-    # PyInstaller may stage collected binaries under Contents/Frameworks in
-    # macOS app bundles; build.sh discovers and signs the realized paths.
     (str(SPEAKER_DIARIZATION_HELPER), "."),
-    (str(ffmpeg_bin), "."),
 ]
-
-# Collect ffmpeg dylibs from build_assets/lib/ if present (bundled by build.sh)
-lib_dir = BUILD_ASSETS / "lib"
-if lib_dir.exists():
-    for dylib in lib_dir.glob("*.dylib"):
-        extra_binaries.append((str(dylib), "."))
 
 # ── Collect data: static web UI + mlx_whisper assets ──────────────────────────
 

@@ -18,6 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from packaged_audio_probe import (
+    isolated_probe_env,
+    probe_bundled_ffmpeg,
+    probe_frozen_whisper,
+)
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -25,7 +31,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--root", default=".")
     parser.add_argument("--timeout", type=float, default=90.0)
     parser.add_argument("--evidence", help="Optional evidence JSON path")
-    return parser.parse_args()
+    parser.add_argument(
+        "--media-only", action="store_true",
+        help="Fast model-free FFmpeg decode gate, suitable before build installation",
+    )
+    parser.add_argument(
+        "--asr-model", help="Opt-in real frozen Whisper worker smoke with an existing local model folder",
+    )
+    parser.add_argument(
+        "--asr-vad-model", help="Optional existing local Silero ONNX file for VAD-guided worker smoke",
+    )
+    parser.add_argument("--asr-timeout", type=float, default=300.0)
+    args = parser.parse_args()
+    if args.timeout <= 0 or args.asr_timeout <= 0:
+        parser.error("timeouts must be positive")
+    if args.media_only and args.asr_model:
+        parser.error("--media-only does not run model inference")
+    if args.asr_vad_model and not args.asr_model:
+        parser.error("--asr-vad-model requires --asr-model")
+    return args
 
 
 def latest_finalized_app(root: Path) -> tuple[Path, Path | None]:
@@ -174,12 +198,13 @@ def main() -> int:
             manifest_path = None
     else:
         app_path, manifest_path = latest_finalized_app(root)
-    executable = bundle_executable(app_path)
-    port = reserve_port()
     started_at = datetime.now(timezone.utc).isoformat()
 
-    default_evidence = app_path.parent / "packaged-app-smoke.json"
+    default_name = "packaged-media-smoke.json" if args.media_only else "packaged-app-smoke.json"
+    default_evidence = app_path.parent / default_name
     evidence_path = Path(args.evidence).resolve() if args.evidence else default_evidence
+    if evidence_path == app_path or app_path in evidence_path.parents:
+        raise ValueError("smoke evidence must not modify the packaged app")
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="closedroom-smoke-") as tmp:
@@ -188,9 +213,30 @@ def main() -> int:
         home.mkdir()
         stdout_path = tmp_path / "stdout.log"
         stderr_path = tmp_path / "stderr.log"
-        env = os.environ.copy()
-        env["HOME"] = str(home)
-        env["CLOSEDROOM_BUILD_CHANNEL"] = env.get("CLOSEDROOM_BUILD_CHANNEL", "ci-smoke")
+        env = isolated_probe_env(home, tmp_path)
+        media_probe = probe_bundled_ffmpeg(
+            app_path, tmp_path, env, timeout=min(args.timeout, 20.0)
+        )
+        media_ok = media_probe.get("status") == "pass"
+        if args.media_only:
+            evidence = {
+                "schema_version": 1,
+                "status": "pass" if media_ok else "fail",
+                "started_at": started_at,
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "app": str(app_path),
+                "manifest": str(manifest_path) if manifest_path else None,
+                "bundled_audio_decode_ok": media_ok,
+                "bundled_audio_decode_probe": media_probe,
+                "residual_gaps": ["model inference, UI, and physical audio are not exercised"],
+                "errors": [] if media_ok else [media_probe.get("error", "bundled media probe failed")],
+            }
+            evidence_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(json.dumps(evidence, indent=2), file=os.sys.stdout if media_ok else os.sys.stderr)
+            return 0 if media_ok else 1
+
+        executable = bundle_executable(app_path)
+        port = reserve_port()
 
         runtime_probe = subprocess.run(
             [str(executable), "bundle-runtime-smoke"],
@@ -209,6 +255,8 @@ def main() -> int:
                 runtime_probe_payload = json.loads(candidates[-1]) if candidates else None
                 if not runtime_probe_payload or not runtime_probe_payload.get("ok"):
                     runtime_probe_error = "runtime import probe returned no valid success payload"
+                elif runtime_probe_payload.get("bundled_ffmpeg_audio_decode_ok") is not True:
+                    runtime_probe_error = "frozen MLX Whisper did not prove bundled FFmpeg audio decode"
             except (json.JSONDecodeError, IndexError) as exc:
                 runtime_probe_error = f"runtime import probe JSON invalid: {exc}"
         else:
@@ -216,6 +264,16 @@ def main() -> int:
                 f"runtime import probe exited with {runtime_probe.returncode}: "
                 f"{runtime_probe.stderr[-2000:]}"
             )
+
+        asr_probe: dict[str, Any] | None = None
+        if args.asr_model:
+            if media_ok and runtime_probe_error is None:
+                asr_probe = probe_frozen_whisper(
+                    app_path, executable, args.asr_model, tmp_path, env,
+                    timeout=args.asr_timeout, vad_model=args.asr_vad_model,
+                )
+            else:
+                asr_probe = {"status": "blocked_media_or_runtime", "error": "packaged media/runtime gate failed"}
 
         with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open("w", encoding="utf-8") as stderr:
             process = subprocess.Popen(
@@ -291,6 +349,10 @@ def main() -> int:
         ]
 
         errors: list[str] = []
+        if not media_ok:
+            errors.append(f"packaged FFmpeg audio decode failed: {media_probe.get('error', 'unknown')}")
+        if asr_probe is not None and asr_probe.get("status") != "pass":
+            errors.append(f"requested packaged ASR probe did not pass: {asr_probe.get('status')}: {asr_probe.get('error', '')}")
         if runtime_probe_error:
             errors.append(f"packaged runtime import probe failed: {runtime_probe_error}")
         if not ready_ok:
@@ -327,6 +389,12 @@ def main() -> int:
             "menu_bar_brand_asset_loaded": menu_bar_brand_asset_loaded,
             "archive_search_fts5_ok": archive_search_payload is not None,
             "archive_search_probe": archive_search_payload,
+            "bundled_audio_decode_ok": media_ok,
+            "bundled_audio_decode_probe": media_probe,
+            "frozen_whisper_decode_ok": runtime_probe_error is None and bool(
+                runtime_probe_payload and runtime_probe_payload.get("bundled_ffmpeg_audio_decode_ok")
+            ),
+            "packaged_asr_probe": asr_probe or {"status": "not_requested"},
             "runtime_imports_ok": runtime_probe_payload is not None and runtime_probe_error is None,
             "runtime_import_probe": runtime_probe_payload,
             "graceful_sigint": graceful,
@@ -340,7 +408,9 @@ def main() -> int:
             "residual_gaps": [
                 "interactive WKWebView rendering is not asserted by this non-Cocoa smoke command",
                 "TCC prompts and physical microphone/system-audio devices are not exercised",
-                "production MLX/Metal model quality and performance are not exercised",
+                ("production MLX/Metal model quality and performance are not exercised"
+                 if not asr_probe or asr_probe.get("status") != "pass"
+                 else "synthetic local Whisper worker output only; production model quality and representative performance are not asserted"),
             ],
             "errors": errors,
         }

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from local_asr_server.catalog import CatalogStore
+from local_asr_server.jobs.activity_failure import ACTIVITY_ERROR_SCAN_LIMIT, activity_failure_code
 
 
 DEFAULT_JOB_EVENT_CAPACITY = 512
@@ -420,8 +421,10 @@ class JobStore:
                 terminal,
             ).fetchall()
             recent = conn.execute(
-                f"SELECT {columns} FROM jobs WHERE status IN ({placeholders}) ORDER BY updated_at DESC LIMIT ?",
-                [*terminal, max(1, min(recent_limit, 100))],
+                f"SELECT {columns}, CASE WHEN status = 'failed' "
+                f"THEN substr(error, 1, ?) END AS failure_error "
+                f"FROM jobs WHERE status IN ({placeholders}) ORDER BY updated_at DESC LIMIT ?",
+                [ACTIVITY_ERROR_SCAN_LIMIT, *terminal, max(1, min(recent_limit, 100))],
             ).fetchall()
             ids = [row["id"] for row in [*active, *recent]]
             id_placeholders = ", ".join("?" for _ in ids)
@@ -437,6 +440,11 @@ class JobStore:
         items = []
         for row in [*active, *recent]:
             item = dict(row)
+            failure_error = item.pop("failure_error", None)
+            if item["status"] == "failed":
+                item["failure_code"] = activity_failure_code(
+                    item["type"], item["current_step"], failure_error,
+                )
             detail = _json_load(item.pop("progress_detail_json"), None)
             # Only measured progress metadata belongs in this lightweight view.
             item["progress_detail"] = detail if isinstance(detail, dict) and detail.get("kind") in {

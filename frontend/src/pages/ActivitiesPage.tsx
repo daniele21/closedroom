@@ -6,6 +6,7 @@ import type { ActivitiesState } from '../hooks/useActivities';
 import { useTranslation } from '../i18n/i18n';
 import { JobProgress } from '../components/meeting/MeetingProcessingStatus';
 import { Button } from '../components/ui/Button';
+import { ActivityFailureDetails } from '../components/ActivityFailureDetails';
 
 export default function ActivitiesPage({ activities, navigateTo }: {
   activities: ActivitiesState;
@@ -42,6 +43,7 @@ export default function ActivitiesPage({ activities, navigateTo }: {
       {running ? <JobProgress job={{ ...job, progress_detail: activities.children.find((child) => child.parent_job_id === job.id && child.status !== 'queued' && !TERMINAL_JOB_STATUSES.has(child.status))?.progress_detail || job.progress_detail, cancellable: !activities.stale }} onCancel={() => cancel(job)} /> : (
         <p className={`text-sm ${job.status === 'failed' ? 'text-danger' : 'text-text-secondary'}`}>{t(`activities.${job.status}`)}</p>
       )}
+      {!running && job.status === 'failed' && <ActivityFailureDetails failureCode={job.failure_code} />}
       {running && job.status === 'queued' && !activities.stale && (activities.capture_blocked || activities.active_count > 0) && (
         <p className="mt-2 text-xs text-text-secondary">{t(activities.capture_blocked ? 'activities.captureWait' : 'activities.queueWait')}</p>
       )}
