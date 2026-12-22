@@ -166,6 +166,141 @@ const deferred = () => {
 }
 
 
+// Keep sequential immutable pages from displacing regular workspace data.
+{
+  const cache = new WorkspaceQueryCache({ maxBytes: 64_000, maxEntryBytes: 600, maxEntries: 160 });
+  const fixed = ['projects:summary', 'meeting:a', 'turns:a:r1:search:sample', 'turns:a:r1:paragraphs:search:q'];
+  for (const key of fixed) await cache.read(key, async () => ({ key }), { size: 100 });
+  const pinned = 'turns:a:r1:page:0';
+  const unpin = cache.subscribe(pinned, () => {});
+  await cache.read(pinned, async () => 'pinned page', { size: 100 });
+  const signal = new AbortController().signal;
+  for (let i = 1; i < 180; i++) {
+    // Both representations and multiple transcripts share the same 32 slots.
+    const key = `turns:${i % 3}:r1:${i % 2 ? 'paragraphs:' : ''}page:${i}`;
+    if (i % 5 === 0) assert.ok(cache.prime(key, { i }, { signal }));
+    else await cache.read(key, async () => ({ i }), { size: 100 });
+    assert.ok(cache.stats().transcriptPages <= 32);
+  }
+  assert.equal(cache.stats().transcriptPages, 32);
+  assert.equal(cache.stats().entries, 32 + fixed.length);
+  assert.equal(cache.peek(pinned), 'pinned page');
+  assert.equal(cache.peek('turns:1:r1:paragraphs:page:1'), undefined);
+  for (const key of fixed) assert.ok(cache.peek(key));
+  const evictions = cache.stats().evictions;
+  const huge = 'turns:a:r1:page:181';
+  assert.equal(await cache.read(huge, async () => 'large', { size: 601 }), 'large');
+  assert.equal(cache.peek(huge), undefined);
+  assert.equal(cache.prime(huge, 'x'.repeat(1000), { signal }), false);
+  assert.equal(cache.stats().evictions, evictions, 'oversize bypass must not evict pages or other views');
+  unpin(); cache.clear();
+
+  const full = new WorkspaceQueryCache({ maxTranscriptPages: 2, maxBytes: 500, maxEntryBytes: 400 });
+  const pageA = 'turns:a:r1:page:0', pageB = 'turns:b:r2:paragraphs:page:0', pageC = 'turns:c:r3:page:0';
+  const unsubscribe = full.subscribe(pageA, () => {});
+  await full.read('project:keep', async () => 'project', { size: 100 });
+  await full.read(pageA, async () => 'active', { size: 100 });
+  await full.read(pageB, async () => 'pending refresh', { size: 100 });
+  const pending = deferred();
+  const refresh = full.read(pageB, () => pending.promise, { force: true, size: 100 });
+  assert.equal(await full.read(pageC, async () => 'visible', { size: 100 }), 'visible');
+  assert.equal(full.peek(pageC), undefined, 'pin and flight occupy both slots');
+  assert.equal(full.prime(pageC, 'primed', { signal }), false);
+  assert.equal(full.peek('project:keep'), 'project');
+  assert.equal(full.stats().evictions, 0);
+  pending.resolve('refreshed'); await refresh;
+  assert.ok(full.prime(pageC, 'new page', { signal }));
+  assert.equal(full.peek(pageA), 'active');
+  assert.equal(full.peek(pageB), undefined);
+  assert.equal(full.peek('project:keep'), 'project');
+  unsubscribe(); full.clear();
+  console.log('PASS 180 mixed page reads / search priming bounded to 32 slots, regular workspace retention, pin/flight and oversized bypass');
+}
+
+// Adjacent transcript speculation yields to visible reads. Priming search
+// edge pages uses the same weighted cache and request cancellation boundary.
+{
+  const cache = new WorkspaceQueryCache({ maxBytes: 1400, maxEntryBytes: 500, maxEntries: 4 });
+  const visible = deferred();
+  const current = cache.read('view:current', () => visible.promise);
+  assert.equal(await cache.prefetch('next', async () => { throw Error('not idle'); }, { idleOnly: true }), undefined);
+  visible.resolve('ready');
+  await current;
+  const speculative = deferred();
+  let speculativeSignal;
+  const next = cache.prefetch('view:adjacent', signal => {
+    speculativeSignal = signal;
+    return speculative.promise;
+  }, { idleOnly: true });
+  const explicit = await cache.read('view:unrelated', async () => 'foreground');
+  assert.equal(explicit, 'foreground');
+  assert.equal(await next, undefined);
+  assert.ok(speculativeSignal.aborted);
+  speculative.resolve('late result ignored');
+  await pause();
+  assert.equal(cache.peek('view:adjacent'), undefined);
+
+  const transport = deferred();
+  let transportSignal;
+  const hover = cache.prefetch('shared-page', signal => {
+    transportSignal = signal;
+    return transport.promise;
+  }, { idleOnly: true });
+  const intended = cache.read('shared-page', async () => { throw Error('duplicate read'); });
+  cache.cancelPrefetch();
+  assert.equal(await hover, undefined);
+  assert.equal(transportSignal.aborted, false, 'foreground page shares that transport');
+  transport.resolve('selected');
+  assert.equal(await intended, 'selected');
+
+  const key = 'turns:item:revision:page:2';
+  const page = { revision: 'revision', page: 2, items: [{ text: 'last turn' }] };
+  const signal = new AbortController().signal;
+  assert.ok(cache.prime(key, page, { signal }));
+  assert.equal(await cache.read(key, async () => { throw Error('unexpected network page'); }), page);
+  assert.equal(cache.prime(key, { obsolete: true }, { signal }), false, 'fresh snapshots cannot be replaced');
+  assert.equal(cache.prime('oversized', 'x'.repeat(1000), { signal }), false);
+  assert.equal(cache.peek('oversized'), undefined);
+  assert.ok(cache.stats().bytes <= cache.stats().effectiveBudget);
+  assert.ok(cache.stats().entries <= 4);
+
+  const old = deferred();
+  let staleAttempt;
+  const pending = cache.read('turns:item:revision:search:q', async requestSignal => {
+    await old.promise;
+    staleAttempt = { aborted: requestSignal.aborted, primed: cache.prime(key, page, { signal: requestSignal }) };
+    return { ends: [1], total: 1 };
+  });
+  cache.invalidate('turns:item:revision:', { drop: true });
+  old.resolve();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await pause();
+  assert.deepEqual(staleAttempt, { aborted: true, primed: false }, 'invalidation aborts even a transport that ignores cancellation');
+  assert.equal(cache.peek(key), undefined);
+  cache.clear();
+  console.log('PASS idle page speculation preemption, shared flights, weighted search-page priming, stale write rejection');
+}
+
+// Search navigation across sparse 240-page results and Unicode literal offsets.
+{
+  const searchSource = readFileSync(new URL('../../frontend/src/components/transcription/transcriptSearch.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(searchSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { searchFromEnds, searchPages, splitSearchText } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
+  const cumulative = Array.from({ length: 240 }, (_, index) => index < 17 ? 0 : index < 239 ? 3 : 7);
+  const search = searchFromEnds(cumulative, 7, 'x');
+  for (let match = 0; match < 7; match++) assert.equal(search.pageFor(match), cumulative.findIndex(end => end > match));
+  assert.equal(search.pageFor(-1), -1);
+  assert.equal(search.pageFor(7), -1);
+  const text = 'İstanbul I A. a. 😀 😀';
+  for (const term of ['i', 'i\u0307', 'A.', '😀']) {
+    const parts = splitSearchText(text, term);
+    const local = searchPages([{ id: 1, text }], term, 25);
+    assert.equal(parts.map(p => p.text).join(''), text, 'highlight never changes source text');
+    assert.equal(parts.filter(p => p.hit).length, local.total, 'highlight/count literal parity');
+  }
+  console.log('PASS sparse search binary navigation and Unicode literal offsets');
+}
+
 // Integration with durable domain mutations and ASR job milestones.
 {
   const invalidationSource = readFileSync(new URL('../../frontend/src/api/workspaceInvalidation.ts', import.meta.url), 'utf8');
@@ -181,10 +316,13 @@ const deferred = () => {
     await workspaceCache.read(key, async () => ({ key }));
   }
   onWorkspaceMutation('/v1/transcriptions/t/turns/search', 'POST');
+  onWorkspaceMutation('/v1/transcriptions/t/paragraphs/search', 'POST');
   assert.equal(workspaceCache.isFresh('turns:t:r1:page:0'), true);
   onWorkspaceMutation('/v1/transcriptions/t/speaker-review', 'POST');
   assert.equal(workspaceCache.isFresh('turns:t:r1:page:0'), false);
   assert.equal(workspaceCache.isFresh('turns:t:r1:search:term'), false);
+  assert.equal(workspaceCache.peek('turns:t:r1:page:0'), undefined, 'old revisions release payloads immediately');
+  assert.equal(workspaceCache.peek('turns:t:r1:search:term'), undefined);
   assert.equal(workspaceCache.isFresh('turns:other:r1:page:0'), true);
   await workspaceCache.read('meeting:a', async () => ({ key: 'meeting:a' }));
   await workspaceCache.read('meeting:ab', async () => ({ key: 'meeting:ab' }));
@@ -197,11 +335,21 @@ const deferred = () => {
   await workspaceCache.read('projects:summary', async () => ({ items: [] }));
   observeWorkspaceJobs([{ id: 'old', status: 'completed', type: 'transcription', recording_id: 'a' }]);
   assert.equal(workspaceCache.isFresh('projects:summary'), true);
+  const activeKey = 'turns:other:r1:page:0';
+  const events = [];
+  let activeRead;
+  const unpin = workspaceCache.subscribe(activeKey, event => {
+    events.push(event);
+    if (event === 'invalidated') activeRead = workspaceCache.read(activeKey, async () => ({ sameRevision: true }));
+  });
   const job = { id: 'current', status: 'running', type: 'transcription', recording_id: 'a' };
   observeWorkspaceJob(job);
   assert.equal(workspaceCache.isFresh('projects:summary'), true);
   observeWorkspaceJob({ ...job, status: 'completed' });
   assert.equal(workspaceCache.isFresh('projects:summary'), false);
+  assert.deepEqual(await activeRead, { sameRevision: true }, 'active unaffected revision can be fetched again');
+  assert.deepEqual(events, ['invalidated', 'updated']);
+  unpin();
   await workspaceCache.read('projects:summary', async () => ({ items: [] }));
   observeWorkspaceJob({ ...job, status: 'completed' });
   assert.equal(workspaceCache.isFresh('projects:summary'), true);

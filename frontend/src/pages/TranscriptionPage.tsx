@@ -126,6 +126,8 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   const recordingRoute = parseRecordingTranscriptionRoute(detailPath);
   const [loadingSource, setLoadingSource] = useState(!transcriptionSourceForPath(detailPath));
   const routeGeneration = useRef(0);
+  const copyController = useRef<AbortController | null>(null);
+  const refreshController = useRef<AbortController | null>(null);
   const [isMerging, setIsMerging] = useState(false);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [recordingsCountText, setRecordingsCountText] = useState('0 elementi');
@@ -171,6 +173,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   const [transcriptionResult, setTranscriptionResult] = useState<Transcription | null>(null);
   const [resultTab, setResultTab] = useState<'text' | 'segments' | 'raw' | 'analysis'>('text');
   const [copiedText, setCopiedText] = useState(t('transcription.copyFullTranscription'));
+  const [copying, setCopying] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -268,6 +271,13 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   useEffect(() => {
     if (demoMode) return;
     const generation = ++routeGeneration.current;
+    const controller = new AbortController();
+    copyController.current?.abort();
+    copyController.current = null;
+    refreshController.current?.abort();
+    refreshController.current = null;
+    setCopying(false);
+    setCopiedText(t('transcription.copyFullTranscription'));
     const stale = () => generation !== routeGeneration.current;
     currentAudioRef.current?.pause();
     setPlayingAudioId(null);
@@ -287,7 +297,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
       if (recordingRoute) {
         const recordingId = recordingRoute.recordingId;
         // Load recording details and select it
-        ApiClient.getRecording(recordingId).then((rec: Recording) => {
+        ApiClient.getRecording(recordingId, controller.signal).then((rec: Recording) => {
           if (stale()) return;
           selectSavedRecording(rec);
           setLoadingSource(false);
@@ -300,11 +310,11 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
         });
       } else {
         // It's a transcription ID, load and display results
-        ApiClient.getTranscription(detailPath).then(async (tr) => {
+        ApiClient.getTranscription(detailPath, controller.signal, true).then(async (tr) => {
           if (stale()) return;
           // A deleted recording must not make its saved transcript inaccessible.
           if (tr.recording_id && !tr.merged_sources?.length) {
-            const recording = await ApiClient.getRecording(tr.recording_id).catch(() => null);
+            const recording = await ApiClient.getRecording(tr.recording_id, controller.signal).catch(() => null);
             if (stale()) return;
             if (recording?.id === tr.recording_id) {
               navigateTo('meeting', recording.id);
@@ -329,6 +339,9 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
 
     return () => {
       routeGeneration.current++;
+      controller.abort();
+      copyController.current?.abort();
+      refreshController.current?.abort();
     };
   }, [demoMode, detailPath]);
 
@@ -372,12 +385,15 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
       setIsMerging(true);
       const result = await ApiClient.mergeTranscriptions(ids, title);
       if (generation !== routeGeneration.current) return;
-      setTranscriptionResult(result);
-      setStep('results');
-      setResultTab('text');
       showToast(t('transcription.successTitle'), 'success');
       if (result.id) {
+        // The saved result is read through the paginated destination. Do not
+        // retain the full merge mutation body in the view while navigating.
         navigateTo('transcription', result.id);
+      } else {
+        setTranscriptionResult(result);
+        setStep('results');
+        setResultTab('text');
       }
     } catch (err: any) {
       showToast(`Impossibile unire le trascrizioni: ${err.message}`, 'error');
@@ -666,16 +682,73 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
     }
   };
 
-  const copyToClipboard = () => {
-    if (!transcriptionResult) return;
-    const text = transcriptionResult.text || '';
+  // Bound to the current rendered result, not a later route that an old
+  // asynchronous review callback might target after navigation.
+  const renderedGeneration = routeGeneration.current;
+  const refreshCurrentTranscript = async () => {
+    const id = transcriptionResult?.id || transcriptionResult?.saved_id;
+    if (!id || renderedGeneration !== routeGeneration.current) return;
+    refreshController.current?.abort();
+    const controller = new AbortController();
+    refreshController.current = controller;
+    const active = () => !controller.signal.aborted && renderedGeneration === routeGeneration.current;
+    try {
+      const current = await ApiClient.getTranscription(id, controller.signal, true);
+      if (active()) setTranscriptionResult(current);
+    } catch (error) {
+      if (active()) showToast(t('transcription.preselectResultError', { error: String(error) }), 'error');
+    } finally {
+      if (refreshController.current === controller) refreshController.current = null;
+    }
+  };
 
-    navigator.clipboard.writeText(text).then(() => {
+  const copyToClipboard = () => {
+    if (!transcriptionResult || copyController.current || renderedGeneration !== routeGeneration.current) return;
+    const generation = renderedGeneration;
+    const id = transcriptionResult.id || transcriptionResult.saved_id;
+    const index = transcriptionResult.turn_index;
+    const timed = Boolean(id && index?.segment_count);
+    const controller = new AbortController();
+    copyController.current = controller;
+    setCopying(true);
+    const readText = timed
+      ? ApiClient.transcriptPlainText(id!, index!.revision, controller.signal).then(result => {
+        if (controller.signal.aborted || generation !== routeGeneration.current) throw new DOMException('Aborted', 'AbortError');
+        return result.text;
+      })
+      : Promise.resolve(transcriptionResult.text || '');
+    // Preserve user activation in WebKit when the full canonical text has to
+    // be fetched. The browser resolves the ClipboardItem's promised Blob.
+    let write: Promise<void>;
+    try {
+      if (timed && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const blob = readText.then(text => new Blob([text], { type: 'text/plain' }));
+        // Some browser engines reject a promised ClipboardItem synchronously.
+        // Observe the Blob promise even in that case, and let the normal
+        // error path release the controller and show the existing feedback.
+        void blob.catch(() => {});
+        write = navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      } else {
+        write = timed ? readText.then(text => navigator.clipboard.writeText(text))
+          : navigator.clipboard.writeText(transcriptionResult.text || '');
+      }
+    } catch (error) {
+      void readText.catch(() => {});
+      write = Promise.reject(error);
+    }
+    void write.then(() => {
+      if (generation !== routeGeneration.current) return;
       showToast(t('transcription.fullTranscriptionCopied'), 'success');
       setCopiedText(t('transcription.copied') || 'Copiato!');
-      setTimeout(() => setCopiedText(t('transcription.copyFullTranscription')), 2000);
+      setTimeout(() => {
+        if (generation === routeGeneration.current) setCopiedText(t('transcription.copyFullTranscription'));
+      }, 2000);
     }).catch(() => {
-      showToast(t('transcription.copyFailed'), 'error');
+      if (generation === routeGeneration.current && !controller.signal.aborted) showToast(t('transcription.copyFailed'), 'error');
+    }).finally(() => {
+      controller.abort();
+      if (copyController.current === controller) copyController.current = null;
+      if (generation === routeGeneration.current) setCopying(false);
     });
   };
 
@@ -817,12 +890,16 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
         <ResultsStep
           transcriptionResult={transcriptionResult}
           copiedText={copiedText}
+          copying={copying}
           goToUploadStep={goToUploadStep}
           copyToClipboard={copyToClipboard}
           resultTab={resultTab}
           setResultTab={setResultTab}
           navigateTo={navigateTo}
-          onTranscriptionUpdated={setTranscriptionResult}
+          onTranscriptionUpdated={updated => {
+            if (renderedGeneration === routeGeneration.current) setTranscriptionResult(updated);
+          }}
+          onRefreshTranscript={refreshCurrentTranscript}
         />
       )}
     </div>

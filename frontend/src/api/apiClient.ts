@@ -572,9 +572,27 @@ export interface TranscriptTurnIndex {
 }
 
 export interface TurnPage { revision: string; page: number; total: number; items: TranscriptionSegment[] }
-export interface TurnSearch { revision: string; total: number; ends: number[] }
+export interface TurnSearch { revision: string; total: number; ends: number[]; pages?: TurnPage[] }
 export interface TurnLocation { page: number; segment_id: number | null; anchored: boolean }
 export interface TurnContext { excerpt: string; speakers: string[]; start: number | null; end: number | null }
+export interface ParagraphFragment {
+  ordinal: number;
+  speaker_key: string;
+  speaker_name: string;
+  speaker_kind: 'literal' | 'unknown' | 'unattributed';
+  color_index: number;
+  continuation: 0 | 1 | boolean;
+  text: string;
+  before_text: string;
+  after_text: string;
+}
+export interface ParagraphPage {
+  revision: string;
+  page: number;
+  total: number;
+  word_count: number;
+  items: ParagraphFragment[];
+}
 export interface TurnLocations { revision: string; items: TurnLocation[] }
 export interface TurnContexts { revision: string; items: TurnContext[] }
 
@@ -1369,7 +1387,7 @@ export const ApiClient = {
 
   async searchTranscriptTurns(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
     return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/search`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query }), signal,
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query, include_pages: true }), signal,
     })).json();
   },
 
@@ -1383,6 +1401,20 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/contexts`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, timestamps }), signal,
     })).json();
+  },
+
+  async transcriptParagraphPage(id: string, revision: string, page: number, signal?: AbortSignal): Promise<ParagraphPage> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs?page=${page}&revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async searchTranscriptParagraphs(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query }), signal,
+    })).json();
+  },
+
+  async transcriptPlainText(id: string, revision: string, signal?: AbortSignal): Promise<{ revision: string; text: string }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/text?revision=${encodeURIComponent(revision)}`, { signal })).json();
   },
 
   async getTranscription(id: string, signal?: AbortSignal, paged = false): Promise<Transcription> {

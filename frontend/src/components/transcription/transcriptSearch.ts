@@ -27,7 +27,15 @@ export function searchFromEnds(ends: readonly number[], total: number, term: str
   const query = term.trim() ? term.toLowerCase() : '';
   return {
     total,
-    pageFor: (match: number) => ends.findIndex(end => end > match),
+    pageFor: (match: number) => {
+      let low = 0, high = ends.length;
+      while (low < high) {
+        const mid = low + Math.floor((high - low) / 2);
+        if (ends[mid] > match) high = mid;
+        else low = mid + 1;
+      }
+      return low < ends.length && match >= 0 ? low : -1;
+    },
     offsetsFor(page: number, visible: readonly TranscriptionSegment[]) {
       const offsets = new Map<number, number>();
       let offset = ends[page - 1] ?? 0;

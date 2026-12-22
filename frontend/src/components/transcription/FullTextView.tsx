@@ -4,10 +4,14 @@ import { Search, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucid
 import { TranscriptionSegment } from '../../api/apiClient';
 import { useTranslation } from '../../i18n/i18n';
 import { speakerDisplay } from '../../utils/speakerPresentation';
+import PagedFullTextView from './PagedFullTextView';
+import type { PagedTranscript } from './useTurnQueries';
 
 interface FullTextViewProps {
   segments: TranscriptionSegment[];
   speakerMappings: Array<{ speaker_cluster: string; display_name?: string | null }>;
+  paged?: PagedTranscript;
+  onRefresh?: () => Promise<void>;
 }
 
 interface Paragraph {
@@ -31,7 +35,13 @@ const SPEAKER_TEXT_COLORS = [
 
 const PARAGRAPHS_PER_PAGE = 12;
 
-export default function FullTextView({ segments, speakerMappings }: FullTextViewProps) {
+export default function FullTextView(props: FullTextViewProps) {
+  return props.paged
+    ? <PagedFullTextView key={props.paged.id + ':' + props.paged.index.revision} source={props.paged} onRefresh={props.onRefresh} />
+    : <LegacyFullTextView {...props} />;
+}
+
+function LegacyFullTextView({ segments, speakerMappings }: FullTextViewProps) {
   const { lang } = useTranslation();
   const [currentPage, setCurrentPage] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');

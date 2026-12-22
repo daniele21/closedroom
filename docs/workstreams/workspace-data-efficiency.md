@@ -86,9 +86,10 @@ only for the visible gallery or selected hidden screenshot. The workspace LRU
 retains revision-scoped responses with consumer cancellation. A speaker edit
 reuses the existing canonical review/undo logic and returns a compact revision;
 explicit edits that require complete raw material still use the full backend
-document. Legacy clients and the standalone full-document result/copy/export
-path retain their existing contract; the merge picker itself reads only compact
-rows. This avoids changing the standalone paragraph-level search semantics.
+document. Legacy clients retain their full-document contract; the merge picker reads only
+compact rows. Standalone timed results opt into the same revisioned turn index,
+with a separate lazy paragraph view. Untimed imported text retains its existing
+contract. Explicit copy and export still produce the complete text.
 
 ### Transcript benchmark
 
@@ -126,3 +127,58 @@ cover legacy schema upgrade, rollback, direct writes, exact page parity,
 speaker review/undo and automatic link. Linux discovery of 1,006 tests had
 the same two failures and 24 errors as the earlier iteration (33 skips).
 No full source-suite or native/package pass claimed.
+
+## Transcript efficiency follow-up
+
+The same projection now supports standalone and merged results: 12 bounded
+speaker-paragraph fragments (4,096 characters each), built lazily from the
+resolved turn rows. Same-speaker cross-turn and cross-fragment literal search
+retains overlapping-match semantics and revision-consistent counts. Segment
+view continues to request 25 turns. Explicit copy reads the legacy formatted
+text from the same revision (including speaker labels, timestamps and any
+preserve-text rule), performs a full backend decode only at that user's action,
+and retains no complete transcript in the UI cache. Unsegmented text remains
+compatible. Route changes abort obsolete reads and copy; no native clipboard
+claim is made without WKWebView evidence.
+
+Search coalesces typing for 35 ms (previously 120 ms) and can return at most
+the first/last hit pages, bounded to 512 KiB, alongside counts. Oversized pages
+use ordinary reads. Binary page lookup avoids a linear scan; one directionally
+adjacent page may be prefetched after 350 ms idle, sharing the existing global
+slot and yielding to foreground/recording/AI/offline/hidden constraints. The
+global 24 MiB estimated weighted/160-entry LRU additionally retains at most 32
+transcript pages across all revisions and transcripts; active pins and flights
+are protected; search summaries and workspace projections are not page slots.
+
+The covering index for exact substring scans increases derived disk usage
+slightly; lazy index build reuses canonical segment serialization for the
+existing fingerprint and writes bounded 128-turn batches in one transaction.
+In an isolated 6,000-turn corpus with realistic word timings, prior → new:
+build 459 → 282 ms, Python allocation peak 49.36 → 36.71 MiB, search common
+term 5.96 → 3.71 ms, absent term 4.51 → 1.43 ms, derived disk 17.36 →
+17.99 MiB. See `transcript_index_benchmark.py`.
+
+Chromium 151.0.7922.34 on the same host, before the final 32-page retention
+refinement, medians of three interleaved runs: project initial 918 → 830 ms,
+27.59 → 4.61 MiB and 24,620,112 → 258,557 bytes; after 100 navigation cycles
+53.42 → 8.09 MiB and 270,821,232 → 455,522 bytes. Meeting 6,000 turns,
+pre-indexed: dev / prior frontend / updated 772 / 451 / 491 ms to first
+marker, first hit 44 / 212 / 100 ms, search plus wrap 123 / 312 / 197 ms.
+The previous frontend uses the same updated backend for that three-way
+comparison. Post-search JSON 2,759,644 / 33,243 / 42,367 B: warming an edge
+page trades a small extra response for one fewer round trip. Cold timings
+varied (637 / 711 / 786 ms), so warm speedup does not establish a cold SLO.
+
+Final standalone benchmark (three cold pairs, 6,000 turns): dev → candidate
+opening 519 → 501 ms, initial JSON 2,705,491 → 77,472 B, first heap 6.19 →
+4.16 MiB, cross-turn phrase 59 → 152 ms, heap after search 6.21 → 4.43 MiB,
+switch to segments 99 → 93 ms. Measure search latency separately from the
+large reduction in initial hydration; exact copies are not part of this probe.
+
+Final 32-slot retest: pre-indexed dev → candidate first marker 694 → 416 ms,
+search/wrap 113 → 187 ms, initial heap 7.37 → 5.06 MiB; after 180 pages
+9.65 → 8.13 MiB (9.62 without the page limit), 2.76 → 1.74 MB JSON.
+Median next page 75 → 101 ms, return to first 158 → 51 ms. Browser heap
+still grows; not native RSS or a plateau guarantee. Exact candidate: 34
+Playwright journeys + matrix, supplemental and eight cache groups pass.
+1,013 Python tests: same 2 failures and 24 errors as prior, 33 skips.

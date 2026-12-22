@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-SUITES = ("meeting", "lists", "documents", "recording", "workspace", "visual", "project_loading", "transcript_paging")
+SUITES = ("meeting", "lists", "documents", "recording", "workspace", "visual", "project_loading", "transcript_paging", "standalone_paging")
 
 
 def execute(suite):
@@ -19,6 +19,6 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(execute, SUITES))
     numbers = sorted(int(n) for _, ids in results for n in ids)
-    if any(code for code, _ in results) or numbers != [*range(1, 31), 33, 34, 35, 36]:
+    if any(code for code, _ in results) or numbers != [*range(1, 31), 33, 34, 35, 36, 37]:
         sys.exit(f"Failed or incomplete UX run. Passed IDs: {numbers}")
-    print("33 journeys and responsive matrix passed on synthetic data.")
+    print("34 journeys and responsive matrix passed on synthetic data.")

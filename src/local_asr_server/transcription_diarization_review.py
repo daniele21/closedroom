@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from local_asr_server.settings import load_settings
@@ -21,14 +22,41 @@ REVIEW_JOB_TYPE = "diarization_review"
 MAX_REVIEW_EXAMPLES = 12
 
 
-def fingerprint(transcription: dict[str, Any]) -> str:
-    """Optimistic lock over source text, all segments and speaker metadata."""
+def fingerprint(transcription: dict[str, Any], *,
+                consume_segment_json: Callable[[int, str], None] | None = None) -> str:
+    """Optimistic lock over source text, all segments and speaker metadata.
+
+    An index builder may consume each canonical segment serialization as the
+    digest is computed, avoiding a second JSON encoding of all word timings.
+    The streamed hash is byte-for-byte identical to hashing the full sorted
+    document; the ordinary review path retains its existing encoder.
+    """
     # Covers every currently visible field (including analysis and source
     # metadata) to reject stale application rather than overwriting a newer
     # edit unrelated to the speaker names.
-    material = transcription
-    return hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False,
-                                    separators=(",", ":")).encode("utf-8")).hexdigest()
+    encoder = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    if consume_segment_json is None:
+        return hashlib.sha256(encoder.encode(transcription).encode("utf-8")).hexdigest()
+
+    digest = hashlib.sha256(b"{")
+    for field_index, (key, value) in enumerate(sorted(transcription.items())):
+        if field_index:
+            digest.update(b",")
+        digest.update(encoder.encode(key).encode("utf-8"))
+        digest.update(b":")
+        if key == "segments" and isinstance(value, list):
+            digest.update(b"[")
+            for ordinal, segment in enumerate(value):
+                if ordinal:
+                    digest.update(b",")
+                payload = encoder.encode(segment)
+                digest.update(payload.encode("utf-8"))
+                consume_segment_json(ordinal, payload)
+            digest.update(b"]")
+        else:
+            digest.update(encoder.encode(value).encode("utf-8"))
+    digest.update(b"}")
+    return digest.hexdigest()
 
 
 def project_review(

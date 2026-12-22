@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 PAGE_SIZE = 25
 MAX_TIMES = 256
+MAX_EMBED_PAGE_BYTES = 512 * 1024
+_BUILD_BATCH_SIZE = 128
+_SOURCE_TRACK_KEYS = ("id", "source", "label")
 
 
 class TurnRevisionConflict(ValueError):
@@ -51,6 +54,10 @@ def install_turn_index(conn: sqlite3.Connection) -> None:
             ON transcript_turns(transcription_id, start, end, segment_id, ordinal);
         CREATE INDEX IF NOT EXISTS idx_turns_end
             ON transcript_turns(transcription_id, end, start, ordinal);
+        -- Exact search scans this narrow covering index instead of the
+        -- potentially very large per-turn word-timing JSON pages.
+        CREATE INDEX IF NOT EXISTS idx_turns_search
+            ON transcript_turns(transcription_id, ordinal, search_text);
 
         CREATE TRIGGER IF NOT EXISTS transcript_turn_index_update
         AFTER UPDATE OF timestamp,audio_filename,recording_id,model,language,text,segments,
@@ -74,6 +81,8 @@ def install_turn_index(conn: sqlite3.Connection) -> None:
             DELETE FROM transcript_turn_sets WHERE transcription_id=OLD.id;
         END;
     """)
+    from local_asr_server.transcript_paragraph_index import install_paragraph_index
+    install_paragraph_index(conn)
 
 
 def _json(value: Any) -> str:
@@ -95,52 +104,80 @@ def _build(conn: sqlite3.Connection, catalog: CatalogStore, transcription_id: st
     reviewed_identity = _reviewed_speaker_identity(transcript)
     transcript = apply_speaker_labels(transcript)
     segments = transcript.get("segments") or []
-    labels = list(dict.fromkeys(str(segment.get("speaker_label") or "unknown") for segment in segments))
+    labels: dict[str, None] = {}
     stats = transcript.get("stats") or {}
     diarization = stats.get("speaker_diarization") or {}
     mappings = (stats.get("speaker_attribution") or {}).get("mappings") or []
     group_by_cluster = {item["speaker_cluster"]: item.get("speaker_group") or item["speaker_cluster"] for item in mappings}
     group_counts: dict[str, int] = {}
     raw_clusters: set[str] = set()
+    has_timed_text = has_generic_speaker = has_audio_data = False
+    last_end = None
     for segment in segments:
+        labels[str(segment.get("speaker_label") or "unknown")] = None
         raw = str(segment.get("provider_speaker") or segment.get("speaker_label") or "")
         if raw:
             raw_clusters.add(raw)
         if segment.get("speaker_label"):
             raw_clusters.add(str(segment["speaker_label"]))
         group = segment.get("speaker_group") or group_by_cluster.get(raw) or raw
-        if group and str(segment.get("text") or "").strip():
-            group_counts[group] = group_counts.get(group, 0) + 1
+        if str(segment.get("text") or "").strip():
+            has_timed_text = True
+            if group:
+                group_counts[group] = group_counts.get(group, 0) + 1
+            if str(segment.get("provider_speaker") or "").lower() in {"", "computer", "system", "mixed"}:
+                has_generic_speaker = True
+        if segment.get("energy") or segment.get("speech_rate_wpm") or segment.get("pause_before") or segment.get("overlap"):
+            has_audio_data = True
+        end = _number(segment.get("end"))
+        last_end = end if last_end is None else max(last_end, end)
+    tracks = transcript.get("source_tracks")
     info = {
         "revision": uuid.uuid4().hex,
         "segment_count": len(segments),
         "is_merged": bool(transcript.get("merged_sources")),
         "word_count": len((transcript.get("text") or "").split()),
-        "speaker_labels": labels,
+        "speaker_labels": list(labels),
         "speaker_mappings": mappings,
         "group_counts": group_counts,
         "raw_clusters": sorted(raw_clusters),
-        "last_end": max((_number(s.get("end")) for s in segments), default=0),
-        "source_track_labels": [track.get("label") or "" for track in transcript.get("source_tracks") or []],
-        "has_audio_data": any(s.get("energy") or s.get("speech_rate_wpm") or s.get("pause_before") or s.get("overlap") for s in segments),
-        "has_timed_text": any(str(s.get("text") or "").strip() for s in segments),
-        "has_generic_speaker": any(str(s.get("text") or "").strip() and
-            str(s.get("provider_speaker") or "").lower() in {"", "computer", "system", "mixed"} for s in segments),
+        "last_end": last_end if last_end is not None else 0,
+        "source_track_labels": [track.get("label") or "" for track in tracks or []],
+        "source_track_descriptors": [{key: track[key] for key in _SOURCE_TRACK_KEYS if key in track}
+                                     for track in tracks] if tracks is not None else None,
+        "has_audio_data": has_audio_data,
+        "has_timed_text": has_timed_text,
+        "has_generic_speaker": has_generic_speaker,
         "has_verified_diarization": diarization.get("status") == "completed" and bool(diarization.get("clusters_by_track")),
         "speaker_attribution_sha256": effective_speaker_digest(transcript),
         "reviewed_identity": reviewed_identity,
-        "fingerprint": fingerprint(transcript),
     }
+    # The parent row and its completed descriptor commit together with all
+    # children in the caller's write transaction. No reader sees partial data.
     conn.execute("INSERT INTO transcript_turn_sets VALUES (?,?,?)",
-                 (transcription_id, info["revision"], _json(info)))
-    # executemany consumes a generator; do not retain another serialized transcript.
-    def rows():
-        for ordinal, segment in enumerate(segments):
-            text = str(segment.get("text") or "")
-            yield (transcription_id, ordinal, int(segment.get("id", ordinal)),
-                   _number(segment.get("start")), _number(segment.get("end")),
-                   text.lower(), bool(text.strip()), _json(segment))
-    conn.executemany("INSERT INTO transcript_turns VALUES (?,?,?,?,?,?,?,?)", rows())
+                 (transcription_id, info["revision"], "{}"))
+    pending = []
+
+    def flush() -> None:
+        if pending:
+            conn.executemany("INSERT INTO transcript_turns VALUES (?,?,?,?,?,?,?,?)", pending)
+            pending.clear()
+
+    def consume_segment(ordinal: int, payload: str) -> None:
+        segment = segments[ordinal]
+        text = str(segment.get("text") or "")
+        pending.append((transcription_id, ordinal, int(segment.get("id", ordinal)),
+                        _number(segment.get("start")), _number(segment.get("end")),
+                        text.lower(), bool(text.strip()), payload))
+        if len(pending) >= _BUILD_BATCH_SIZE:
+            flush()
+
+    # Reuse the canonical fingerprint's segment serialization rather than
+    # encoding a second full copy of the large ASR document.
+    info["fingerprint"] = fingerprint(transcript, consume_segment_json=consume_segment)
+    flush()
+    conn.execute("UPDATE transcript_turn_sets SET info_json=? WHERE transcription_id=?",
+                 (_json(info), transcription_id))
     return info
 
 
@@ -206,27 +243,50 @@ def transcription_projection(catalog: CatalogStore, transcription_id: str | None
             **(result["stats"].get("speaker_attribution") or {}),
             "mappings": info["speaker_mappings"],
         }
+        # Standalone audio controls need track descriptors, not raw source
+        # segments/word timings. Old derived revisions lack this new metadata;
+        # project it directly in SQLite without rebuilding or decoding raw JSON.
+        if "source_track_descriptors" in info:
+            result["source_tracks"] = info.pop("source_track_descriptors")
+        elif transcription_id is not None:
+            row = conn.execute("""
+                SELECT json_group_array(json_object(
+                    'id', json_extract(track.value, '$.id'),
+                    'source', json_extract(track.value, '$.source'),
+                    'label', json_extract(track.value, '$.label')
+                )) AS tracks
+                FROM transcriptions, json_each(
+                    CASE WHEN json_valid(source_tracks) THEN source_tracks ELSE '[]' END
+                ) AS track WHERE transcriptions.id=? AND track.type='object'
+            """, (ident,)).fetchone()
+            result["source_tracks"] = json.loads(row["tracks"]) or None
         result["turn_index"] = info
         return result
 
 
+def _read_page(conn: sqlite3.Connection, ident: str, info: dict[str, Any], number: int) -> dict[str, Any]:
+    total = info["segment_count"]
+    if number < 0 or number >= max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE):
+        raise ValueError("Page outside transcript")
+    start = number * PAGE_SIZE
+    rows = conn.execute("""
+        SELECT payload FROM transcript_turns
+        WHERE transcription_id=? AND ordinal>=? AND ordinal<? ORDER BY ordinal
+    """, (ident, start, start + PAGE_SIZE))
+    return {"revision": info["revision"], "page": number, "total": total,
+            "items": [json.loads(row["payload"]) for row in rows]}
+
+
 def page(catalog: CatalogStore, transcription_id: str, revision: str, number: int) -> dict[str, Any]:
     with indexed_read(catalog, transcription_id, revision=revision) as (conn, ident, info):
-        total = info["segment_count"]
-        if number >= max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE):
-            raise ValueError("Page outside transcript")
-        start = number * PAGE_SIZE
-        rows = conn.execute("""
-            SELECT payload FROM transcript_turns
-            WHERE transcription_id=? AND ordinal>=? AND ordinal<? ORDER BY ordinal
-        """, (ident, start, start + PAGE_SIZE))
-        return {"revision": revision, "page": number, "total": total,
-                "items": [json.loads(row["payload"]) for row in rows]}
+        return _read_page(conn, ident, info, number)
 
 
-def search(catalog: CatalogStore, transcription_id: str, revision: str, query: str) -> dict[str, Any]:
+def search(catalog: CatalogStore, transcription_id: str, revision: str, query: str,
+           include_pages: bool = False) -> dict[str, Any]:
     """Non-overlapping literal substring semantics (not token/FTS semantics).
-    Return cumulative per-page counts only, never the matched transcripts."""
+    Return cumulative per-page counts; opted-in callers can also seed the
+    first/last matching pages from the same revision without another request."""
     with indexed_read(catalog, transcription_id, revision=revision) as (conn, ident, info):
         term = query.lower() if query.strip() else ""
         counts = [0] * ((info["segment_count"] + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -240,10 +300,34 @@ def search(catalog: CatalogStore, transcription_id: str, revision: str, query: s
             for row in rows:
                 counts[row["page"]] = row["hits"]
         total = 0
+        first = last = None
         for i, count in enumerate(counts):
+            if count:
+                if first is None:
+                    first = i
+                last = i
             total += count
             counts[i] = total
-        return {"revision": revision, "total": total, "ends": counts}
+        result = {"revision": revision, "total": total, "ends": counts}
+        if include_pages:
+            numbers = [] if first is None else [first] if first == last else [first, last]
+            pages = []
+            remaining = MAX_EMBED_PAGE_BYTES
+            for number in numbers:
+                # This is optional warming, not a second unbounded read path.
+                # An unusually large turn still belongs to its normal page,
+                # but must not be added to search's small metadata response.
+                start = number * PAGE_SIZE
+                size = conn.execute("""
+                    SELECT COALESCE(SUM(length(CAST(payload AS BLOB))),0)
+                    FROM transcript_turns WHERE transcription_id=?
+                    AND ordinal>=? AND ordinal<?
+                """, (ident, start, start + PAGE_SIZE)).fetchone()[0]
+                if size <= remaining:
+                    pages.append(_read_page(conn, ident, info, number))
+                    remaining -= size
+            result["pages"] = pages
+        return result
 
 
 def locate(catalog: CatalogStore, transcription_id: str, revision: str,

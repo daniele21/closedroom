@@ -8,9 +8,9 @@ export UXBUILD="$(mktemp -d)"
 python3 scripts/ux_flows/run_all.py
 ```
 
-Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35), and SQLite-backed transcript pagination (36). A failed assertion stops its module and fails the aggregate run.
+Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35), SQLite-backed transcript pagination (36), and standalone text pagination (37). A failed assertion stops its module and fails the aggregate run.
 
-The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use real meeting data. Journey 36 uses a disposable real SQLite catalog and the actual transcript page router in-process. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
+The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use real meeting data. Journeys 36–37 use disposable real SQLite catalogs and the actual transcript page routers in-process. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
 
 ## Supplemental probes
 
@@ -92,3 +92,20 @@ bytes and post-GC JS heap, not native RSS or remote-network overhead. Separate
 backend samples include Python allocation peaks, read timings, lazy build
 latency, and SQLite allocated-page growth. Global search plus wrap measures
 end-to-end latency including debounce and subsequent page fetch.
+
+The optional `--previous` passes an earlier production frontend build for a
+three-way comparison against the same candidate backend. `--page-cycles 180`
+adds distinct-page navigation, cache eviction/return, and post-GC heap samples.
+Use the independent backend benchmark to compare the previous index itself:
+
+```sh
+PYTHONPATH=src python3 scripts/ux_flows/transcript_index_benchmark.py --previous-ref "$PREVIOUS_REF"
+```
+
+The seeded first/last hit pages are included in measured response bytes.
+Standalone text has its own synthetic SQLite journey and benchmark:
+
+```sh
+PYTHONPATH=src python3 scripts/ux_flows/standalone_paging.py
+PYTHONPATH=src python3 scripts/ux_flows/standalone_benchmark.py --baseline "$BASEBUILD" --repeats 3 --output "$TOOLS/standalone.json"
+```

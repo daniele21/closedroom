@@ -11,6 +11,7 @@ router = APIRouter()
 class SearchRequest(BaseModel):
     revision: str = Field(min_length=1, max_length=64)
     query: str = Field(max_length=512)
+    include_pages: bool = False
 
 
 class LocationsRequest(BaseModel):
@@ -40,7 +41,7 @@ def read_turns(transcription_id: str, request: Request,
 @router.post("/v1/transcriptions/{transcription_id}/turns/search")
 def search_turns(transcription_id: str, body: SearchRequest, request: Request):
     # Search text stays in the HTTP body, not the access-log URL.
-    return _read(request, index.search, transcription_id, body.revision, body.query)
+    return _read(request, index.search, transcription_id, body.revision, body.query, body.include_pages)
 
 
 @router.post("/v1/transcriptions/{transcription_id}/turns/locate")

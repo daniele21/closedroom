@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -85,19 +85,61 @@ def paged_fixture(browser, build=BUILD):
 
 def review(browser):
     with paged_fixture(browser) as (page, origin, catalog, stats):
+        # A known-idle activity snapshot enables the normal shell prefetch policy.
+        activity = {"items": [], "capture_blocked": False, "active_count": 0, "queue_depth": 0}
+        page.route("**/v1/activities", lambda route: route.fulfill(json=activity))
+
+        def reads(number):
+            return sum(kind == "turns" and status == 200 and parse_qs(query).get("page") == [str(number)]
+                       for kind, status, query in stats["requests"])
+
         page.goto(origin + "/#meeting/e2e-meeting")
         page.locator("#meeting-tab-transcript").click()
         turns = page.locator("[data-transcript-segment-id]")
         expect(turns).to_have_count(25)
         expect(page.locator('[data-screenshot-id="stress-0"]')).to_have_count(1)
+        next_page = page.get_by_role("button", name="Successivo", exact=True).first
+        previous_page = page.get_by_role("button", name="Precedente", exact=True).first
+        next_page.click()
+        expect(page.locator('[data-transcript-segment-id="25"]')).to_be_visible()
+        page.wait_for_timeout(800)
+        assert reads(2) == 1, stats  # only the next page, while idle
+        assert reads(3) == 0, stats
+        next_page.click()
+        expect(page.locator('[data-transcript-segment-id="50"]')).to_be_visible()
+        assert reads(2) == 1, stats  # cached neighbor, no extra visible GET
+        previous_page.click()
+        expect(page.locator('[data-transcript-segment-id="25"]')).to_be_visible()
+        assert reads(1) == 1, stats
+
+        # Terminal jobs for an unrelated recording conservatively invalidate
+        # all turn projections. The selected unchanged revision must recover.
+        job = {"id": "unrelated", "type": "transcription", "recording_id": "other-recording",
+               "scope_type": "recording", "scope_id": "other-recording", "status": "running"}
+        activity.update(items=[job], active_count=1)
+        with page.expect_response("**/v1/activities"):
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.wait_for_timeout(100)
+        old_reads = reads(1)
+        activity.update(items=[{**job, "status": "completed"}], active_count=0)
+        with page.expect_response(lambda response: "/turns?" in response.url and
+                                  parse_qs(urlsplit(response.url).query).get("page") == ["1"]):
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(page.locator('[data-transcript-segment-id="25"]')).to_be_visible()
+        assert reads(1) == old_reads + 1, stats
+
         search = page.locator("[data-transcript-search]").first
+        last_page = SEGMENTS // 25 - 1
+        last_reads = reads(last_page)
         search.fill("T")
         expect(page.get_by_text(f"1/{3 * SEGMENTS}", exact=True)).to_be_visible()
         search.press("Shift+Enter")
         expect(page.get_by_text(f"{3 * SEGMENTS}/{3 * SEGMENTS}", exact=True)).to_be_visible()
         expect(page.locator(f'[data-transcript-segment-id="{SEGMENTS - 1}"] mark').last).to_have_attribute("aria-current", "true")
+        assert reads(last_page) == last_reads, stats  # edge hit bundled in search result
         search.press("Enter")
         expect(page.locator('[data-transcript-segment-id="0"] mark').first).to_have_attribute("aria-current", "true")
+        search.fill("unique query superseded before response")
         search.fill("Synthetic turn 5970.")
         target = page.locator('[data-transcript-segment-id="5970"]')
         expect(target).to_be_visible()

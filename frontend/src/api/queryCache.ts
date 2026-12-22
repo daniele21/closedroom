@@ -16,12 +16,18 @@ export interface QueryCacheLimits {
   maxBytes?: number;
   maxEntries?: number;
   maxEntryBytes?: number;
+  maxTranscriptPages?: number;
   now?: () => number;
 }
 
 const MiB = 1024 * 1024;
 const DEFAULT_STALE_TIME = 30_000;
 const DEFAULT_TTL = 5 * 60_000;
+
+// Sequential transcript browsing must not crowd compact workspace projections
+// out of the global LRU. Count only immutable turn/paragraph pages, never
+// search counts, locations, contexts or descriptors.
+const isTranscriptPage = (key: string) => /^turns:[^:]+:[^:]+:(?:paragraphs:)?page:\d+$/.test(key);
 
 interface RetentionEntry {
   bytes: number;
@@ -40,6 +46,12 @@ interface Flight {
 interface Speculation {
   key: string;
   controller: AbortController;
+  yieldToReads: boolean;
+}
+
+interface PrefetchOptions<T> extends QueryReadOptions<T> {
+  /** Adjacent-page speculation does not start during another read and yields to foreground work. */
+  idleOnly?: boolean;
 }
 
 /**
@@ -114,6 +126,7 @@ export class WorkspaceQueryCache {
   private readonly maxBytes: number;
   private readonly maxEntries: number;
   private readonly maxEntryBytes: number;
+  private readonly maxTranscriptPages: number;
   private retainedBytes = 0;
   private accessOrder = 0;
   private scopeVersion = 0;
@@ -129,6 +142,7 @@ export class WorkspaceQueryCache {
     this.maxBytes = limits.maxBytes ?? 24 * MiB;
     this.maxEntries = limits.maxEntries ?? 160;
     this.maxEntryBytes = limits.maxEntryBytes ?? MiB;
+    this.maxTranscriptPages = limits.maxTranscriptPages ?? 32;
     this.now = limits.now ?? Date.now;
   }
 
@@ -205,9 +219,23 @@ export class WorkspaceQueryCache {
       const protectedBytes = this.retainedBytes - candidates.reduce((sum, [, entry]) => sum + entry.bytes, 0);
       if (protectedBytes + bytes > this.budget ||
           this.entries.size - candidates.length + entryCount > this.maxEntries) return false;
+      if (except && isTranscriptPage(except)) {
+        const pageCount = [...this.entries.keys()].filter(isTranscriptPage).length;
+        const pageCandidates = candidates.filter(([key]) => isTranscriptPage(key));
+        const required = Math.max(0, pageCount + entryCount - this.maxTranscriptPages);
+        // If all page slots are protected, deliver the result without retention
+        // rather than evicting other views or any active page/flight.
+        if (required > pageCandidates.length) return false;
+        // Satisfy the local page limit first; only then apply the global budget.
+        for (const [key] of pageCandidates.slice(0, required)) {
+          this.deleteEntry(key, 'removed');
+          this.evictions += 1;
+        }
+      }
     }
     for (const [key] of candidates) {
       if (this.retainedBytes + bytes <= this.budget && this.entries.size + entryCount <= this.maxEntries) break;
+      if (!this.entries.has(key)) continue; // already removed for the local limit
       this.deleteEntry(key, 'removed');
       this.evictions += 1;
     }
@@ -297,6 +325,27 @@ export class WorkspaceQueryCache {
     });
   }
 
+  /**
+   * Admit an immutable sibling projection from an already successful response.
+   * Never replace an active flight or fresh entry, and never write after the
+   * originating request was cancelled. No separate cache or network call.
+   */
+  prime<T>(key: string, data: T, options: { signal: AbortSignal; staleTime?: number; ttl?: number }): boolean {
+    if (options.signal.aborted || this.flights.has(key) || this.isFresh(key, options.staleTime)) return false;
+    const bytes = estimateQueryBytes(data, this.maxEntryBytes);
+    if (!Number.isFinite(bytes) || bytes > this.maxEntryBytes) return false;
+    if (this.entries.has(key)) this.deleteEntry(key);
+    if (!this.makeRoom(bytes, 1, key)) return false;
+    this.client.setQueryData<T>([key], data);
+    const now = this.now();
+    this.entries.set(key, { bytes, updatedAt: now, lastUsed: now, accessOrder: ++this.accessOrder,
+      ttl: Math.max(1, options.ttl ?? DEFAULT_TTL), stale: false });
+    this.retainedBytes += bytes;
+    this.publish(key, 'updated');
+    this.scheduleExpiry();
+    return true;
+  }
+
   read<T>(key: string, fetcher: QueryFetcher<T>, options: QueryReadOptions<T> = {}): Promise<T> {
     if (options.signal?.aborted) return Promise.reject(abortError());
     if (!options.force && this.isFresh(key, options.staleTime)) {
@@ -313,6 +362,9 @@ export class WorkspaceQueryCache {
     }
     const running = this.flights.get(key);
     if (running) { this.hits += 1; return this.join<T>(key, running, options.signal); }
+    // A visible request for this page joins its speculative flight above.
+    // Unrelated visible work preempts adjacent-page speculation.
+    if (this.speculation?.yieldToReads && this.speculation.key !== key) this.cancelPrefetch();
     this.misses += 1;
     const flight: Flight = { consumers: new Set(), promise: Promise.resolve(undefined) };
     this.flights.set(key, flight);
@@ -360,11 +412,11 @@ export class WorkspaceQueryCache {
     return this.join<T>(key, flight, options.signal);
   }
 
-  prefetch<T>(key: string, fetcher: QueryFetcher<T>, options: QueryReadOptions<T> = {}): Promise<T | undefined> {
+  prefetch<T>(key: string, fetcher: QueryFetcher<T>, options: PrefetchOptions<T> = {}): Promise<T | undefined> {
     if (this.blocked || options.signal?.aborted) return Promise.resolve(undefined);
     if (this.isFresh(key, options.staleTime)) return Promise.resolve(this.peek<T>(key));
-    if (this.speculation || this.flights.has(key)) return Promise.resolve(undefined);
-    const speculative = { key, controller: new AbortController() };
+    if (this.speculation || this.flights.has(key) || (options.idleOnly && this.flights.size > 0)) return Promise.resolve(undefined);
+    const speculative = { key, controller: new AbortController(), yieldToReads: Boolean(options.idleOnly) };
     this.speculation = speculative;
     const cancel = (): void => speculative.controller.abort();
     options.signal?.addEventListener('abort', cancel, { once: true });
@@ -425,6 +477,8 @@ export class WorkspaceQueryCache {
     this.scheduleExpiry();
     return {
       entries: this.entries.size,
+      transcriptPages: [...this.entries.keys()].filter(isTranscriptPage).length,
+      maxTranscriptPages: this.maxTranscriptPages,
       bytes: this.retainedBytes,
       pinnedEntries: [...this.entries.keys()].filter(key => this.isPinned(key)).length,
       inFlight: this.flights.size,

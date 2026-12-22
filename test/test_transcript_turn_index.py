@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -88,6 +89,103 @@ class TranscriptTurnIndexTests(unittest.TestCase):
         self.assertIn("Caffè test test 76.", contexts[1]["excerpt"])
         self.assertEqual(contexts[2]["excerpt"], "")
 
+    def test_exact_unicode_search_embeds_only_bounded_first_and_last_snapshot_pages(self):
+        examples = ["İstanbul straße Σς Caffè \u0000caffè", "aaaaa", "Caffè"]
+        self.data["segments"][26]["text"] = examples[0]
+        self.data["segments"][40]["text"] = examples[1]
+        self.data["segments"][66]["text"] = examples[2]
+        self.catalog.upsert_transcription(self.data)
+        info = self.projection()["turn_index"]
+        rev = info["revision"]
+        terms = ["İ", "STRAßE", "Σ", "CAFFÈ", "\u0000caffè", "aa", "absent", " "]
+        full = apply_speaker_labels(self.catalog.get_transcription("t"))["segments"]
+        for term in terms:
+            with self.subTest(term=term):
+                counts = [0] * 4
+                first = last = None
+                if term.strip():
+                    for ordinal, segment in enumerate(full):
+                        hits = segment["text"].lower().count(term.lower())
+                        counts[ordinal // 25] += hits
+                        if hits:
+                            if first is None:
+                                first = ordinal // 25
+                            last = ordinal // 25
+                expected_pages = [] if first is None else list(dict.fromkeys([first, last]))
+                with patch.object(index.json, "loads", wraps=json.loads) as decode:
+                    result = index.search(self.catalog, "t", rev, term, include_pages=True)
+                    # The revision descriptor plus at most two 25-turn pages
+                    # are decoded. Search never hydrates the other segments.
+                    self.assertLessEqual(decode.call_count, 1 + 2 * index.PAGE_SIZE)
+                self.assertEqual(result["ends"], [sum(counts[:i+1]) for i in range(len(counts))])
+                self.assertEqual(result["total"], sum(counts))
+                self.assertEqual([p["page"] for p in result["pages"]], expected_pages)
+                for page in result["pages"]:
+                    self.assertEqual(page, index.page(self.catalog, "t", rev, page["page"]))
+                self.assertNotIn("pages", index.search(self.catalog, "t", rev, term))
+
+    def test_optional_search_pages_do_not_decode_oversized_turns(self):
+        self.data["segments"][0]["text"] += " " + "X" * index.MAX_EMBED_PAGE_BYTES
+        self.catalog.upsert_transcription(self.data)
+        rev = self.projection()["turn_index"]["revision"]
+        result = index.search(self.catalog, "t", rev, "test", include_pages=True)
+        self.assertEqual(result["total"], 154)
+        self.assertEqual([p["page"] for p in result["pages"]], [3])
+        # A visible page can still be fetched explicitly; only the additional
+        # warming payload is optional.
+        self.assertIn("XXXX", index.page(self.catalog, "t", rev, 0)["items"][0]["text"])
+
+    def test_compact_source_track_descriptors_on_new_and_previous_revisions(self):
+        self.data["source_tracks"] = [
+            {"id": "system", "source": "system", "label": "Computer",
+             "raw_text": "TRACK_SECRET" * 1000, "raw_segments": [{"text": "PRIVATE"}]},
+            {"id": "mic", "source": "mic", "label": "Tu"},
+        ]
+        self.catalog.upsert_transcription(self.data)
+        projection = self.projection()
+        expected = [{"id": "system", "source": "system", "label": "Computer"},
+                    {"id": "mic", "source": "mic", "label": "Tu"}]
+        self.assertEqual(projection["source_tracks"], expected)
+        self.assertNotIn("TRACK_SECRET", json.dumps(projection))
+        old = projection["turn_index"]["revision"]
+        # Simulate the last shipped read-index shape on reopening. Its pages
+        # and revision remain usable; no full canonical rewrite is required.
+        with self.catalog.connection() as conn:
+            conn.execute("DROP INDEX idx_turns_search")
+            conn.execute("UPDATE transcript_turn_sets SET info_json=json_remove(info_json,'$.source_track_descriptors')")
+        reopened = CatalogStore(self.path)
+        with patch.object(index, "_build", side_effect=AssertionError("unexpected rebuild")):
+            projection = index.transcription_projection(reopened, "t")
+            self.assertEqual(projection["source_tracks"], expected)
+            self.assertEqual(projection["turn_index"]["revision"], old)
+            self.assertEqual(index.page(reopened, "t", old, 0)["items"][0]["id"], 0)
+        with reopened.connection() as conn:
+            self.assertIn("idx_turns_search", {r["name"] for r in conn.execute("PRAGMA index_list(transcript_turns)")})
+
+    def test_streamed_fingerprint_matches_legacy_json_and_failed_build_rolls_back(self):
+        material = apply_speaker_labels(self.catalog.get_transcription("t"))
+        material["analysis"] = {"b": [None, "Straße", 2.0], "a": True}
+        expected = hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False,
+                                            separators=(",", ":")).encode("utf-8")).hexdigest()
+        received = []
+        self.assertEqual(fingerprint(material, consume_segment_json=lambda ordinal, raw:
+                                     received.append((ordinal, json.loads(raw)))), expected)
+        self.assertEqual(received, list(enumerate(material["segments"])))
+        self.assertEqual(fingerprint(material), expected)
+
+        def partial_fingerprint(snapshot, consume_segment_json):
+            for i, segment in enumerate(snapshot["segments"][:2]):
+                consume_segment_json(i, json.dumps(segment))
+            raise RuntimeError("interrupted during index rebuild")
+
+        with patch.object(index, "_BUILD_BATCH_SIZE", 2), patch.object(index, "fingerprint", partial_fingerprint):
+            with self.assertRaises(RuntimeError):
+                self.projection()
+        with self.catalog.connection() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM transcript_turn_sets").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM transcript_turns").fetchone()[0], 0)
+        self.assertEqual(self.projection()["turn_index"]["segment_count"], 77)
+
     def test_transactional_invalidation_rollback_direct_delete_and_legacy_database(self):
         old = self.projection()["turn_index"]["revision"]
         # A raw write (including a previous app version) cannot leave a valid stale read index.
@@ -144,6 +242,9 @@ class TranscriptTurnIndexTests(unittest.TestCase):
             self.assertEqual(len(response.json()["items"]), 25)
             self.assertEqual(self.client.get(f"/v1/transcriptions/t/turns?revision={rev}&page=100").status_code, 422)
             self.assertEqual(self.client.post("/v1/transcriptions/t/turns/search", json={"revision": rev, "query": "test"}).json()["total"], 154)
+            search = self.client.post("/v1/transcriptions/t/turns/search",
+                                      json={"revision": rev, "query": "test", "include_pages": True}).json()
+            self.assertEqual([page["page"] for page in search["pages"]], [0, 3])
             self.assertEqual(self.client.post("/v1/transcriptions/t/turns/locate", json={"revision":rev,"timestamps":[0]*257}).status_code, 422)
             self.assertEqual(self.client.get("/v1/transcriptions/t/turns?revision=old&page=0").status_code, 409)
             result = self.client.get("/v1/transcriptions?compact=true&limit=1").json()

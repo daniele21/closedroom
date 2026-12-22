@@ -1,5 +1,5 @@
 import { searchPages, searchFromEnds, splitSearchText } from './transcriptSearch';
-import { useTurnPage, useTurnSearch, useTurnLocations, type PagedTranscript } from './useTurnQueries';
+import { useTurnPage, useTurnPagePrefetch, useTurnSearch, useTurnLocations, TURN_PAGE_SIZE, type PagedTranscript } from './useTurnQueries';
 import { orderedForMarkers, placeMarkers } from './placeMarkers';
 import { useTranscriptJump, type TranscriptJump } from './useTranscriptJump';
 import { useState, useMemo, useEffect, useRef } from 'react';
@@ -34,7 +34,8 @@ interface TranscriptTextViewProps {
   onDeleteNote?: (note: RecordingNote) => Promise<void>;
 }
 
-const SEGMENTS_PER_PAGE = 25;
+const SEGMENTS_PER_PAGE = TURN_PAGE_SIZE;
+const EMPTY_SEARCH_TURNS: TranscriptionSegment[] = [];
 
 // 8 colori armoniosi HSL per gli speaker
 const SPEAKER_COLORS = [
@@ -111,6 +112,8 @@ export default function TranscriptTextView({
   const segmentCount = paged?.index.segment_count ?? segments.length;
   const totalPages = Math.max(1, Math.ceil(segmentCount / SEGMENTS_PER_PAGE));
   useEffect(() => { setCurrentPage(page => Math.min(page, totalPages - 1)); }, [totalPages]);
+  useTurnPagePrefetch(paged, currentPage, totalPages, Boolean(remotePage.data) && !remotePage.loading,
+    !searchTerm.trim());
 
   // Color map for speakers
   const speakerColorMap = useMemo(() => {
@@ -135,18 +138,21 @@ export default function TranscriptTextView({
   const currentMark = useRef<HTMLElement>(null);
   const [searchRequest, setSearchRequest] = useState(0);
   const remoteSearch = useTurnSearch(paged, searchTerm);
+  const searchSegments = paged ? EMPTY_SEARCH_TURNS : segments;
   const search = useMemo(
     () => paged
       ? searchFromEnds(remoteSearch.data?.ends || [], remoteSearch.data?.total || 0, searchTerm)
-      : searchPages(segments, searchTerm, SEGMENTS_PER_PAGE),
-    [searchTerm, segments, Boolean(paged), remoteSearch.data],
+      : searchPages(searchSegments, searchTerm, SEGMENTS_PER_PAGE),
+    [searchTerm, searchSegments, Boolean(paged), remoteSearch.data],
   );
 
   const jumpToMatch = (matchIdx: number) => {
     if (!search.total) return;
     const index = ((matchIdx % search.total) + search.total) % search.total;
+    const page = search.pageFor(index);
+    if (page < 0) return;
     setCurrentMatchIndex(index);
-    setCurrentPage(search.pageFor(index));
+    setCurrentPage(page);
     setSearchRequest(value => value + 1);
   };
 
@@ -157,7 +163,10 @@ export default function TranscriptTextView({
   useEffect(() => {
     if (!searchTerm.trim()) return;
     setCurrentMatchIndex(0);
-    if (search.total) setCurrentPage(search.pageFor(0));
+    if (search.total) {
+      const page = search.pageFor(0);
+      if (page >= 0) { setCurrentPage(page); setSearchRequest(value => value + 1); }
+    }
   }, [searchTerm, search]);
 
   // Paginated segments

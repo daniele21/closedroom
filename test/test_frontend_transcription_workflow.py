@@ -86,11 +86,12 @@ class FrontendTranscriptionWorkflowTests(unittest.TestCase):
 
     def test_canonical_redirect_preserves_merged_and_orphaned_results(self) -> None:
         page = (ROOT / "frontend/src/pages/TranscriptionPage.tsx").read_text(encoding="utf-8")
-        branch = page.split("ApiClient.getTranscription(detailPath)", 1)[1].split("setTranscriptionResult(tr)", 1)[0]
+        branch = page.split("ApiClient.getTranscription(detailPath, controller.signal, true)", 1)[1].split("setTranscriptionResult(tr)", 1)[0]
         self.assertIn("tr.recording_id && !tr.merged_sources?.length", branch)
         self.assertIn("if (recording?.id === tr.recording_id)", branch)
         self.assertIn("navigateTo('meeting', recording.id)", branch)
         self.assertIn("if (stale()) return;", branch.split("await ApiClient.getRecording", 1)[1])
+        self.assertIn("controller.abort();", page)
 
     def test_recording_route_contract_is_centralized(self) -> None:
         route_helper = (ROOT / "frontend/src/utils/transcriptionRoute.ts").read_text(encoding="utf-8")

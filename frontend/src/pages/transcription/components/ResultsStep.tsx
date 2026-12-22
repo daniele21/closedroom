@@ -21,23 +21,27 @@ import { ChevronDown, Clock, Settings, Layers } from 'lucide-react';
 interface ResultsStepProps {
   transcriptionResult: Transcription;
   copiedText: string;
+  copying: boolean;
   goToUploadStep: () => void;
   copyToClipboard: () => void;
   resultTab: 'text' | 'segments' | 'raw' | 'analysis';
   setResultTab: (tab: 'text' | 'segments' | 'raw' | 'analysis') => void;
   navigateTo: (page: string, detail?: string | null) => void;
   onTranscriptionUpdated: (transcription: Transcription) => void;
+  onRefreshTranscript: () => Promise<void>;
 }
 
 export default function ResultsStep({
   transcriptionResult,
   copiedText,
+  copying,
   goToUploadStep,
   copyToClipboard,
   resultTab,
   setResultTab,
   navigateTo,
   onTranscriptionUpdated,
+  onRefreshTranscript,
 }: ResultsStepProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
@@ -169,7 +173,8 @@ export default function ResultsStep({
       if (currentJob.status !== 'completed' || !currentJob.result) {
         throw new Error(currentJob.error || currentJob.status);
       }
-      onTranscriptionUpdated(currentJob.result);
+      if (transcriptionResult.turn_index) await onRefreshTranscript();
+      else onTranscriptionUpdated(currentJob.result);
       setRediarizationProgress('');
       showToast(t('transcription.rediarizationCompleted'), 'success');
     } catch (err: any) {
@@ -248,7 +253,11 @@ export default function ResultsStep({
   };
 
   const asrMetadata = getTranscriptionAsrMetadata(transcriptionResult);
-  const wordCount = countTranscriptWords(transcriptionResult.text);
+  const wordCount = transcriptionResult.turn_index?.word_count ?? countTranscriptWords(transcriptionResult.text);
+  const segmentCount = transcriptionResult.turn_index?.segment_count ?? transcriptionResult.segments?.length ?? 0;
+  const paged = transcriptionResult.turn_index && segmentCount > 0
+    ? { id: transcriptionResult.id || transcriptionResult.saved_id!, index: transcriptionResult.turn_index }
+    : undefined;
   const diagnostics = transcriptionDiagnostics(transcriptionResult);
   const warnings = diagnosticWarnings(diagnostics);
   const hasWarnings = transcriptionHasWarnings(transcriptionResult);
@@ -322,7 +331,7 @@ export default function ResultsStep({
           <Button variant="secondary" onClick={goToUploadStep} disabled={isSplitting}>
             🔄 {t('transcription.newTranscription')}
           </Button>
-          <Button variant={recordingId ? 'secondary' : 'primary'} onClick={copyToClipboard} disabled={isSplitting}>
+          <Button variant={recordingId ? 'secondary' : 'primary'} onClick={copyToClipboard} disabled={isSplitting || copying} isLoading={copying}>
             📄 {copiedText}
           </Button>
         </div>
@@ -362,7 +371,7 @@ export default function ResultsStep({
             {[
               { id: 'text' as const, label: t('transcription.tabText') },
               { id: 'analysis' as const, label: t('transcription.tabAnalysis') || 'Analisi', hide: !transcriptionResult.analysis },
-              { id: 'segments' as const, label: t('transcription.tabSegments'), hide: !transcriptionResult.segments || transcriptionResult.segments.length === 0 },
+              { id: 'segments' as const, label: t('transcription.tabSegments'), hide: segmentCount === 0 },
             ].map(
               (tab) =>
                 !tab.hide && (
@@ -389,19 +398,23 @@ export default function ResultsStep({
               </div>
             )}
 
-            {resultTab === 'text' && (transcriptionResult.segments?.length ? (
+            {resultTab === 'text' && (segmentCount > 0 ? (
               <FullTextView
-                segments={transcriptionResult.segments}
+                segments={transcriptionResult.segments || []}
                 speakerMappings={speakerMappings}
+                paged={paged}
+                onRefresh={onRefreshTranscript}
               />
             ) : (
               <p className="whitespace-pre-wrap break-words">{transcriptionResult.text}</p>
             ))}
 
-            {resultTab === 'segments' && transcriptionResult.segments && (
+            {resultTab === 'segments' && segmentCount > 0 && (
               <TranscriptTextView
-                segments={transcriptionResult.segments}
+                segments={transcriptionResult.segments || []}
                 speakerMappings={speakerMappings}
+                paged={paged}
+                onRefreshTranscript={onRefreshTranscript}
                 onTimestampClick={handleTimestampClick}
                 currentTime={currentTime}
               />
