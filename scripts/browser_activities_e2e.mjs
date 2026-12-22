@@ -101,8 +101,17 @@ try {
   const assert = async (expression, label) => { for (let i = 0; i < 80; i++) { if (await evaluate(expression)) return; await sleep(100); } throw new Error(label); };
   const screenshot = async (filename) => { const shot = await call('Page.captureScreenshot', { format: 'png' }); await fs.writeFile(path.join(evidence, filename), Buffer.from(shot.data, 'base64')); };
   const checkpoint = async (name) => { await screenshot(`${name}.png`); checkpoints.push(name); };
-  const refresh = () => evaluate(`document.querySelector('[data-activities-page] header button').click()`);
+  const refresh = () => assert(`(() => {
+    const button = document.querySelector('[data-activities-page] header button');
+    if (!button || button.disabled) return false;
+    button.click(); return true;
+  })()`, 'Refresh controls ready');
   await call('Page.enable');
+  const fixtureLanguage = process.env.CLOSEDROOM_E2E_LANG || 'en';
+  if (!['en', 'it'].includes(fixtureLanguage)) throw new Error('Unsupported fixture locale');
+  await call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `localStorage.setItem('ui_lang', ${JSON.stringify(fixtureLanguage)})`,
+  });
   await call('Emulation.setDeviceMetricsOverride', { width: 1200, height: 900, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: `http://127.0.0.1:${vitePort}/#activities` });
   await assert(`!!document.querySelector('[data-activities-page]') && document.querySelectorAll('[data-activity-id]').length === 2`, 'active legacy ASR plus queued job visible');
@@ -167,15 +176,21 @@ try {
   await assert(`document.querySelector('[data-meeting-job-progress] [role="progressbar"]')?.getAttribute('aria-valuenow') === '40'`, 'Meeting shows legacy active status with measured progress');
   // The actual job stream must carry phases, including explicit fallback.
   const meetingBar = `document.querySelector('[data-meeting-job-progress] [role="progressbar"]')`;
-  for (const [phase, label] of [
-    ['detecting_speech', 'Detecting speech'],
-    ['loading_model', 'Loading model'],
-    ['retrying_full_track', 'Retrying full audio track'],
-    ['remote_processing', 'Processing with configured provider'],
-    ['finalizing_track', 'Finalizing audio track'],
+  for (const [phase, en, it] of [
+    ['detecting_speech', 'Detecting speech', 'Rilevamento voce'],
+    ['loading_model', 'Loading model', 'Caricamento modello'],
+    ['retrying_full_track', 'Retrying full audio track', 'Nuova elaborazione della traccia completa'],
+    ['remote_processing', 'Processing with configured provider', 'Elaborazione con il provider configurato'],
+    ['finalizing_track', 'Finalizing audio track', 'Finalizzazione traccia audio'],
   ]) {
+    const label = fixtureLanguage === 'it' ? it : en;
     jobs[0].progress_detail = { ...detail, phase, track_percent: 0, processed_audio_seconds: 0, eta_seconds: null };
-    await assert(`${meetingBar}?.hasAttribute('aria-valuenow') === false && document.body.innerText.includes(${JSON.stringify(label)})`, `Indeterminate phase ${phase}`);
+    try {
+      await assert(`${meetingBar}?.hasAttribute('aria-valuenow') === false && ${meetingBar}?.getAttribute('aria-label') === ${JSON.stringify(label)}`, `Indeterminate phase ${phase} (${fixtureLanguage})`);
+    } catch (error) {
+      const observed = await evaluate(`JSON.stringify({ label: ${meetingBar}?.getAttribute('aria-label'), percent: ${meetingBar}?.getAttribute('aria-valuenow'), language: localStorage.getItem('ui_lang') })`);
+      throw new Error(`${error.message}; observed ${observed}`);
+    }
     await checkpoint(`phase-${phase}`);
   }
   jobs[0].progress_detail = { ...detail, phase: 'transcribing', track_percent: 18, processed_audio_seconds: 54, attempt: 2, eta_seconds: null };
