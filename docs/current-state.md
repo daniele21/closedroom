@@ -42,7 +42,7 @@ Public binaries additionally require Developer ID signing, notarization/stapling
 
 ## Active workstreams
 
-- [UX/UI meeting-first](workstreams/workspace-ux-reset.md): #210–#220 integrati su dev (workspace, fonti/screenshot, overlay, avvio, batching, Voci e Analisi). Test Mac FULL_MEDIA su #219/#220 PASS; latenza Progetti, UX restante e verifica reale WKWebView/TCC pending.
+- [UX/UI meeting-first](workstreams/workspace-ux-reset.md): V4 (#228) integrato in dev; navigazione, progressi ASR, [LRU e paginazione](workstreams/workspace-data-efficiency.md). Mac source, Playwright e smoke PASS; WKWebView/TCC/MLX reali pending RELEASE.
 
 - [`audio-continuity-auto-recovery.md`](workstreams/audio-continuity-auto-recovery.md): P0 integrato in `dev` via PR #176 (`772a5f68`): ripresa microfono e audio sistema solo nativo; FULL automated PASS, switch fisico/TCC ancora da provare.
 - [`meeting-detection.md`](workstreams/meeting-detection.md): default-on/retry integrated (#184); real Teams/Zoom notifications/TCC pending.
