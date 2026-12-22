@@ -1334,15 +1334,19 @@ try {
   await checkpoint(browser, '08-late-error-ignored');
 
   // List requests have independent error and retry lifecycles even though
-  // screenshots and notes now share the list-loading implementation.
+  // screenshots and notes now share the list-loading implementation. The
+  // synthetic failures below do not invalidate the app's warm cache; exercise
+  // the fresh-read error path in a new document using the existing fixture
+  // revision helper. Warm navigation and stale-response assertions above stay.
   failNextAlternateScreenshots = true;
   failNextAlternateNotes = true;
   const screenshotsBeforeFailure = counts.alternate_screenshots;
   const notesBeforeFailure = counts.alternate_notes;
-  await setMeetingHash(ALTERNATE_MEETING_ID);
+  await reloadMeetingFixture(ALTERNATE_MEETING_ID);
   await expectCurrentMeeting('Alternate pricing review', 'Quarterly launch review', meetingFixture.transcription.text);
   await waitCount('alternate_screenshots', screenshotsBeforeFailure + 1);
   await waitCount('alternate_notes', notesBeforeFailure + 1);
+  if (failNextAlternateScreenshots || failNextAlternateNotes) throw new Error('injected list errors were not consumed');
   await waitText(browser, ['Screenshots unavailable', 'Screenshot non disponibili'], 5000, true);
   await waitText(browser, ['Meeting notes unavailable', 'Note del meeting non disponibili'], 5000, true);
 
