@@ -23,6 +23,30 @@ const it = {
     diarization: "Identificazione voci",
     visual_intelligence: "Analisi immagini",
     resultUnavailable: "Apri la sorgente per verificare il risultato o riprovare.",
+    technicalDetails: "Dettagli tecnici",
+    supportCode: "Codice diagnostico: {code}",
+    failures: {
+      ffmpeg_incompatible: {
+        reason: "Il motore audio FFmpeg non è compatibile con le librerie installate.",
+        recovery: "Aggiorna ClosedRoom con una versione corretta, poi riprova dalla sorgente. Non occorre riscaricare il modello.",
+      },
+      audio_unreadable: {
+        reason: "Non è stato possibile decodificare l’audio.",
+        recovery: "Apri la sorgente per verificare che l’audio sia riproducibile prima di riprovare.",
+      },
+      audio_not_finalized: {
+        reason: "La traccia audio necessaria non è ancora pronta.",
+        recovery: "Apri il meeting e verifica lo stato della registrazione e dell’audio prima di riprovare.",
+      },
+      resources_unavailable: {
+        reason: "Le risorse necessarie all’elaborazione non sono disponibili.",
+        recovery: "Attendi la fine della registrazione o degli altri lavori in corso prima di riprovare.",
+      },
+      unknown: {
+        reason: "La causa non è stata identificata.",
+        recovery: "Verifica la sorgente, se disponibile, e la diagnostica nelle impostazioni prima di riprovare.",
+      },
+    },
   },
 
   meetingProgress: {

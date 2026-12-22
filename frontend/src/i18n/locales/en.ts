@@ -23,6 +23,30 @@ const en = {
     diarization: "Speaker identification",
     visual_intelligence: "Image analysis",
     resultUnavailable: "Open the source to check the result or try again.",
+    technicalDetails: "Technical details",
+    supportCode: "Diagnostic code: {code}",
+    failures: {
+      ffmpeg_incompatible: {
+        reason: "The FFmpeg audio engine is incompatible with the installed libraries.",
+        recovery: "Update ClosedRoom to a corrected version, then try again from the source. There is no need to download the model again.",
+      },
+      audio_unreadable: {
+        reason: "The audio could not be decoded.",
+        recovery: "Open the source and verify that the audio can play before trying again.",
+      },
+      audio_not_finalized: {
+        reason: "The required audio track is not ready yet.",
+        recovery: "Open the meeting and check the recording and audio status before trying again.",
+      },
+      resources_unavailable: {
+        reason: "The resources required for processing are unavailable.",
+        recovery: "Wait for recording or other work to finish before trying again.",
+      },
+      unknown: {
+        reason: "The cause could not be identified.",
+        recovery: "Check the source, if available, and diagnostics in settings before trying again.",
+      },
+    },
   },
 
   meetingProgress: {

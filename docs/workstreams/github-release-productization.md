@@ -88,7 +88,7 @@ PRS-18 owns product/runtime evidence: WKWebView/TCC capture, local MLX/resource/
 
 ## Validation
 
-Version/build/workflow changes are FULL because they touch release/build/CI identity. Apple signing/notarization is REAL_ENVIRONMENT / protected authority. GitHub publication mechanics are REMOTE_AUTOMATED.
+Version/build/workflow changes are FULL because they touch release/build/CI identity. Native FFmpeg packaging requires a fresh dependency closure and actual bundled synthetic audio decode before install/finalization; the separate local ASR smoke proves a real model run using synthetic speech on the immutable app. A successful signature/import alone is insufficient. Apple signing/notarization is REAL_ENVIRONMENT / protected authority. GitHub publication mechanics are REMOTE_AUTOMATED.
 
 ## Resume checkpoint
 

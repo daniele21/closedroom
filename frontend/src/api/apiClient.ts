@@ -194,9 +194,17 @@ export interface DiarizationBenchmarkResult {
   reference_scored: boolean;
 }
 
-export interface ActivityJob extends TranscriptionJob {
+export type ActivityFailureCode =
+  | 'ffmpeg_incompatible'
+  | 'audio_unreadable'
+  | 'audio_not_finalized'
+  | 'resources_unavailable'
+  | 'unknown';
+
+export interface ActivityJob extends Omit<TranscriptionJob, 'error' | 'result'> {
   source_label?: string | null;
   parent_job_id?: string | null;
+  failure_code?: ActivityFailureCode | null;
 }
 
 export interface ActivitySnapshot {

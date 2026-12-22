@@ -4,8 +4,10 @@ import importlib
 import importlib.util
 import json
 import runpy
+import shutil
 import sys
 import tempfile
+import wave
 from pathlib import Path
 from collections.abc import Sequence
 
@@ -40,7 +42,20 @@ def _run_bundle_runtime_smoke() -> None:
     from PIL import Image
     from local_llm_server.vision import prepare_image_message
     from mlx_vlm.utils import load_image
-    from mlx_whisper.audio import log_mel_spectrogram
+    from mlx_whisper.audio import load_audio, log_mel_spectrogram
+    from local_asr_server.paths import get_bundle_dir, is_bundled
+
+    # The MLX audio loader invokes bare "ffmpeg" through PATH. Verify that
+    # the frozen worker resolves its bundled executable, not a host install.
+    expected_ffmpeg = get_bundle_dir() / "ffmpeg"
+    selected_ffmpeg = shutil.which("ffmpeg")
+    if (
+        not is_bundled()
+        or not expected_ffmpeg.is_file()
+        or selected_ffmpeg is None
+        or Path(selected_ffmpeg).resolve() != expected_ffmpeg.resolve()
+    ):
+        raise RuntimeError("Packaged MLX Whisper does not resolve its bundled ffmpeg")
 
     with tempfile.TemporaryDirectory(prefix="closedroom-runtime-smoke-") as tmp:
         image_path = Path(tmp) / "frame.png"
@@ -52,7 +67,19 @@ def _run_bundle_runtime_smoke() -> None:
         if not message:
             raise RuntimeError("Packaged image message preparation returned no content")
 
-    mel = log_mel_spectrogram(np.zeros(16_000, dtype=np.float32))
+        # Load actual PCM from a path. Unlike a NumPy-only mel probe, this
+        # exercises the native FFmpeg subprocess and its dylib graph.
+        wav_path = Path(tmp) / "audio.wav"
+        with wave.open(str(wav_path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16_000)
+            wav.writeframes(np.full(16_000, 4096, dtype="<i2").tobytes())
+        decoded = load_audio(str(wav_path))
+        if decoded.shape != (16_000,) or not np.allclose(decoded, 0.125, atol=1e-4):
+            raise RuntimeError("Unexpected packaged MLX Whisper audio decode")
+
+        mel = log_mel_spectrogram(decoded)
     mel_shape = tuple(int(value) for value in mel.shape)
     if len(mel_shape) != 2 or 80 not in mel_shape or 0 in mel_shape:
         raise RuntimeError(f"Unexpected packaged MLX Whisper mel shape: {mel_shape}")
@@ -70,6 +97,7 @@ def _run_bundle_runtime_smoke() -> None:
         "imports": imported,
         "image_path_ok": True,
         "mlx_whisper_audio_ok": True,
+        "bundled_ffmpeg_audio_decode_ok": True,
         "excluded_module_presence": module_presence,
     }, sort_keys=True))
 

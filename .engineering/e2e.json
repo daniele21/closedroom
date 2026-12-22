@@ -59,7 +59,7 @@
       "automation": "automated",
       "platform": "GitHub-hosted macOS arm64 with headless Chrome",
       "command": "node scripts/browser_meeting_ui_e2e.mjs",
-      "artifact_surface": "real React source served by Vite, deterministic loopback API fixtures for timestamped user-note + call-overlay screenshot evidence, saved-Meeting, preparation-recovery, verified-note-edit revision, complete archive-search and busy-AI recording-priority journeys, plus a synthetic demo-mode coherent-workspace journey across Today, Meeting and Projects with wide/compact/narrow resize assertions; ChromeDriver interaction, bounded viewport screenshots and frame-assembled MP4 evidence",
+      "artifact_surface": "React/Vite and deterministic loopback fixtures: overlay notes/screenshots, saved Meeting, preparation recovery, note revision, archive search, busy-AI recording priority and demo workspace with wide/compact/narrow assertions; ChromeDriver, bounded screenshots and frame-assembled MP4",
       "target_environment_refs": ["closedroom-macos-apple-silicon"],
       "known_gaps": ["does not exercise the packaged WKWebView process boundary", "deterministic API/demo fixtures do not prove the assembled FastAPI persistence/runtime path", "does not prove TCC, native capture, physical audio devices or production MLX/Metal behavior"]
     },
@@ -68,7 +68,7 @@
       "fidelity_class": "representative_virtual",
       "automation": "automated",
       "platform": "GitHub-hosted macOS arm64",
-      "artifact_surface": "finalized ad-hoc-signed ClosedRoom .app serving bundled FastAPI runtime and static frontend through the real bundle layout; lifecycle smoke also probes the authenticated meeting-search path to verify bundled SQLite FTS5 availability",
+      "artifact_surface": "finalized ad-hoc .app: bundled FastAPI/static UI, authenticated meeting search/FTS5 and synthetic FFmpeg audio decode (no system fallback)",
       "target_environment_refs": ["closedroom-macos-apple-silicon"],
       "known_gaps": [
         "non-Cocoa smoke does not assert interactive WKWebView rendering or window behavior",
@@ -83,7 +83,7 @@
       "automation": "real_environment",
       "platform": "macOS Apple Silicon",
       "command": "python3 scripts/real_environment_ui_evidence.py --build",
-      "artifact_surface": "successful finalized ClosedRoom .app for the exact clean checkout; built only when absent and then reused unchanged across TCC permission reruns, with isolated HOME, real WKWebView accessibility automation, TCC-backed capture, persistence, screenshots and journey recording",
+      "artifact_surface": "finalized exact clean-checkout .app, built if absent and reused unchanged across TCC reruns; isolated HOME, WKWebView accessibility, TCC capture, persistence, screenshots and journey video",
       "target_environment_refs": ["closedroom-macos-apple-silicon"],
       "known_gaps": [
         "VoiceOver spoken-output quality and subjective usability still require human judgement",
@@ -133,7 +133,7 @@
     },
     {
       "id": "packaged-app-lifecycle",
-      "claim": "A finalized ClosedRoom .app is runnable, reaches loopback readiness, exposes the archive-search endpoint with bundled SQLite FTS5, and stops without leaking its listener or observed child processes.",
+      "claim": "A finalized ClosedRoom .app is runnable, reaches loopback readiness, exposes archive search with bundled SQLite FTS5, actually decodes synthetic audio through bundled FFmpeg for the local ASR input path, and stops without leaking its listener or observed child processes.",
       "ui_surface": false,
       "minimum_ui_evidence_mode": "assertions",
       "target_environment_refs": ["closedroom-macos-apple-silicon"],
@@ -297,7 +297,7 @@
     },
     {
       "id": "activities-queue-visibility",
-      "claim": "Durable jobs remain visible across navigation with measured or indeterminate progress, truthful waiting/offline states, cancellation and result navigation; preparation children count once.",
+      "claim": "Durable jobs remain visible across navigation with measured or indeterminate progress, truthful waiting/offline states, cancellation and result navigation; failed jobs explain a bounded cause and recovery without exposing raw errors; preparation children count once.",
       "ui_surface": true,
       "minimum_ui_evidence_mode": "full_media",
       "target_environment_refs": ["closedroom-macos-apple-silicon"],

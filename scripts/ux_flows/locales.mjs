@@ -15,11 +15,18 @@ async function load(lang) {
   }).outputText;
   const { default: messages } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
   const keys = new Map();
-  for (const [section, entries] of Object.entries(messages)) {
-    for (const [name, text] of Object.entries(entries)) {
-      keys.set(section + '.' + name, (text.match(/\{\w+\}/g) ?? []).sort());
+  function visit(value, prefix = '') {
+    if (typeof value === 'string') {
+      keys.set(prefix, (value.match(/\{\w+\}/g) ?? []).sort());
+      return;
+    }
+    assert.ok(value && typeof value === 'object' && !Array.isArray(value),
+      'Invalid locale entry: ' + prefix);
+    for (const [name, entry] of Object.entries(value)) {
+      visit(entry, prefix ? prefix + '.' + name : name);
     }
   }
+  visit(messages);
   return keys;
 }
 
@@ -35,10 +42,10 @@ for (const path of readdirSync(src, { recursive: true })) {
   if (!/\.tsx?$/.test(path)) continue;
   const source = readFileSync(join(src, path), 'utf8');
   // Also catch keys passed through config objects and conditional expressions.
-  for (const [, section, name] of source.matchAll(/['"`](\w+)\.(\w+)['"`]/g)) {
+  for (const [, section, name] of source.matchAll(/['"`](\w+)\.([\w]+(?:\.[\w]+)*)['"`]/g)) {
     if (sections.has(section)) check(section + '.' + name);
   }
-  for (const [, key] of source.matchAll(/(?:\b(?:t|translate)\(\s*|\b\w*Key:\s*)['"]([a-zA-Z]+\.\w+)['"]/g)) check(key);
+  for (const [, key] of source.matchAll(/(?:\b(?:t|translate)\(\s*|\b\w*Key:\s*)['"]([a-zA-Z]+(?:\.\w+)+)['"]/g)) check(key);
 }
 for (const id of ['visual_processing', 'audio_intelligence', 'saving']) {
   for (const suffix of ['Label', 'Desc']) check('transcription.finalization_' + id + suffix);
