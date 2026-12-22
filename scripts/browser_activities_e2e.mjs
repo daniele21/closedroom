@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Deterministic UI evidence. This does not prove native audio, TCC or MLX/Metal.
+import { fixtureLocaleSource } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -108,9 +109,8 @@ try {
   })()`, 'Refresh controls ready');
   await call('Page.enable');
   const fixtureLanguage = process.env.CLOSEDROOM_E2E_LANG || 'en';
-  if (!['en', 'it'].includes(fixtureLanguage)) throw new Error('Unsupported fixture locale');
   await call('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('ui_lang', ${JSON.stringify(fixtureLanguage)})`,
+    source: fixtureLocaleSource(fixtureLanguage),
   });
   await call('Emulation.setDeviceMetricsOverride', { width: 1200, height: 900, deviceScaleFactor: 1, mobile: false });
   await call('Page.navigate', { url: `http://127.0.0.1:${vitePort}/#activities` });

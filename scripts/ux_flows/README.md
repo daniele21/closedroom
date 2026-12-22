@@ -57,7 +57,7 @@ node scripts/ux_flows/locales.mjs
 python3 scripts/ux_flows/startup.py
 ```
 
-These checks compare locale keys, replacement parameters and source references, switch languages and verify that initial workspace actions do not fetch tour, demo or insight detail chunks. The stress journey exercises all 18,000 hits in the search index and wraps across 240 pages.
+These checks compare locale keys, replacement parameters and source references, switch languages and verify that initial workspace actions do not fetch tour, demo or insight detail chunks. The legacy FULL_MEDIA Chromium journeys share `browser_locale.mjs`, which initializes the selected fixture UI language on the disposable loopback origin before React mounts (English by default). The Activities runner also accepts `CLOSEDROOM_E2E_LANG=it` for explicitly localized assertions. The aggregate FULL_MEDIA runner reports every journey outcome and fails if any journey fails; host language and the user's installed app profile are never changed. The stress journey exercises all 18,000 hits in the search index and wraps across 240 pages.
 
 To compare a candidate with both the base and a previous iteration, add `--previous "$PREVIOUS_BUILD"` to the benchmark command. The order rotates across isolated contexts. The transcript sample records a second post-GC reading after searching for the letter T. The incremental value is the difference within each page, in KiB. Compare medians of those differences separately from idle heap. Search allocations include the rendered results. Record each source revision alongside the JSON and use identical production build settings. Gzip sizes are computed per asset before summing, separately for index JS/CSS and all emitted JS/CSS.
 

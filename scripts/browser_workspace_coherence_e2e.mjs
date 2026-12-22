@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -257,6 +258,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
