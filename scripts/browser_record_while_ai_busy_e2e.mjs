@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -227,7 +228,7 @@ function fixtureServer(port) {
         recordings_dir: '/tmp/closedroom-e2e', meeting_detection_enabled: NOTIFICATION_START,
       });
     }
-    if (url.pathname === '/v1/projects' && req.method === 'GET') {
+    if (['/v1/projects', '/v1/project-summaries', '/v1/meeting-summaries'].includes(url.pathname) && req.method === 'GET') {
       return json(res, 200, { items: [] });
     }
     if (url.pathname === '/v1/system/audio/status' && req.method === 'GET') {
@@ -456,6 +457,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -563,6 +565,12 @@ async function stop(process) {
     sleep(5000),
   ]);
   if (process.exitCode === null) process.kill('SIGKILL');
+}
+
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
 }
 
 await fsp.rm(evidenceRoot, { recursive: true, force: true });

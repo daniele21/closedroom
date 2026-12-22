@@ -79,6 +79,23 @@ class VadGuidedTranscriptionTests(unittest.TestCase):
         self.assertAlmostEqual(result["segments"][0]["start"], 0.0, places=3)
         self.assertAlmostEqual(result["segments"][0]["end"], 0.5, places=3)
 
+    def test_vad_progress_uses_original_track_timeline_for_every_window(self) -> None:
+        events = []
+        def fake(**kwargs):
+            kwargs["progress_callback"]({"phase": "loading_model"})
+            kwargs["progress_callback"]({"phase": "transcribing", "processed_audio_seconds": 0.5})
+            return {"text": "ciao", "segments": [{"id": 0, "start": 0.1, "end": 0.5, "text": "ciao"}]}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "meeting.wav"
+            _write_tone_wav(path, duration=8)
+            with patch("local_asr_server.audio_intelligence.vad.detect_speech_windows_vad_chunks", return_value=[
+                {"start": 1, "end": 2}, {"start": 5, "end": 6}
+            ]), patch("local_asr_server.transcriber._transcribe", side_effect=fake):
+                result = _transcribe_vad_guided(**{**self._kwargs(), "audio_path": str(path)}, progress_callback=events.append)
+        positions = [e["processed_audio_seconds"] for e in events if e["phase"] == "transcribing"]
+        self.assertEqual(positions, [1.0, 2.5, 5.0, 6.5, 8.0])
+        self.assertEqual([e["start"] for e in result["segments"]], [0.6, 4.6])
+
     @patch("local_asr_server.transcriber._transcribe")
     @patch("local_asr_server.audio_intelligence.vad.detect_speech_windows_vad", return_value=[])
     @patch("local_asr_server.audio_intelligence.audio_io.load_audio_samples")

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Clock3, Loader2, XCircle } from 'lucide-react';
 import type { TranscriptionJob } from '../../api/apiClient';
 import { useTranslation } from '../../i18n/i18n';
-import { formatASRTrackProgressStatus, formatDuration, formatVisualProgressStatus, isASRTrackProgress, isVisualProcessingProgress, localizeJobStep } from '../../utils/jobs';
+import { asrPhaseLabel, formatASRTrackProgressStatus, measuredASRPercent, formatVisualProgressStatus, isASRTrackProgress, isVisualProcessingProgress, localizeJobStep } from '../../utils/jobs';
 import { Button } from '../ui/Button';
 
 type ProgressJob = Pick<TranscriptionJob, 'id' | 'type' | 'status' | 'current_step' | 'progress' | 'progress_detail'> & { label?: string; cancellable?: boolean };
@@ -16,22 +16,18 @@ export function JobProgress({ job, onCancel }: { job: ProgressJob; onCancel: (id
   const detail = job.progress_detail;
   const asr = isASRTrackProgress(detail) ? detail : null;
   const visual = isVisualProcessingProgress(detail) ? detail : null;
-  const measured = asr && asr.phase === 'transcribing' && asr.processed_audio_seconds > 0 && Number(asr.audio_duration_seconds) > 0
-    ? asr.track_percent : visual && visual.total > 0 ? (visual.processed / visual.total) * 100 : null;
-  const percent = !waiting && !cancelling && measured !== null && Number.isFinite(measured)
+  const measured = asr ? measuredASRPercent(asr) : visual && visual.total > 0 ? (visual.processed / visual.total) * 100 : undefined;
+  const percent = !waiting && !cancelling && measured !== undefined && Number.isFinite(measured)
     ? Math.min(100, Math.max(0, Math.round(measured))) : null;
-  const progressText = asr && asr.phase === 'transcribing' && asr.processed_audio_seconds > 0
-    ? formatASRTrackProgressStatus(asr, t) : asr && asr.phase === 'transcribing'
-      ? t('meetingProgress.trackWaiting', { track: asr.track_label || asr.track_id || t('activities.unknownSource'), duration: formatDuration(asr.audio_duration_seconds) })
-      : visual ? formatVisualProgressStatus(visual, t) : null;
+  const progressText = asr ? formatASRTrackProgressStatus(asr, t) : visual ? formatVisualProgressStatus(visual, t) : null;
   const statusKey = cancelling ? 'cancelling' : waiting ? job.status : 'running';
   const stepKeys: Record<string, string> = {
     preparing_transcript: 'transcript', preparing_visual_evidence: 'visual', preparing_notes: 'notes',
     analysis: 'analysis', loading_model: 'loadingModel', downloading: 'downloading', transcribing: 'transcribing',
   };
-  const rawStep = asr && ['loading_model', 'downloading'].includes(asr.phase) ? asr.phase : job.current_step;
+  const rawStep = job.current_step;
   const localized = localizeJobStep(rawStep, t);
-  const step = job.label || (stepKeys[rawStep] ? t(`meetingProgress.${stepKeys[rawStep]}`)
+  const step = (asr && asrPhaseLabel(asr, t)) || job.label || (stepKeys[rawStep] ? t(`meetingProgress.${stepKeys[rawStep]}`)
     : localized !== rawStep ? localized : t(`meetingProgress.${job.type === 'meeting_preparation' ? 'preparation' : job.type === 'analysis' ? 'analysis' : 'processing'}`));
   const stateText = t(`meetingProgress.${statusKey}`);
 

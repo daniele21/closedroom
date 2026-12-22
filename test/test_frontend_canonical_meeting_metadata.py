@@ -21,9 +21,11 @@ class CanonicalMeetingMetadataTests(unittest.TestCase):
     def test_project_edit_uses_same_owner_as_projects(self) -> None:
         self.assertIn('data-meeting-project-edit="true"', MEETING)
         self.assertIn("<ProjectPromptModal", MEETING)
-        self.assertIn("ApiClient.listProjects()", MEETING)
+        self.assertIn("workspaceCache.read(PROJECT_SUMMARY_KEY, loadProjectSummaries)", MEETING)
+        self.assertNotIn("ApiClient.listProjects()", MEETING)
         self.assertIn("ApiClient.updateRecording(id, { project_name: projectName })", MEETING)
-        self.assertIn("ApiClient.updateRecording(activeRecordingForProject.id, { project_name: projectName })", PROJECTS)
+        self.assertIn("const recordingId = activeRecordingForProject.id", PROJECTS)
+        self.assertIn("ApiClient.updateRecording(recordingId, { project_name: projectName })", PROJECTS)
 
     def test_results_bound_to_original_meeting_and_demo_read_only(self) -> None:
         self.assertIn("currentRecordingIdRef.current !== id", MEETING)

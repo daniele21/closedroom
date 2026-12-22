@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -113,6 +114,9 @@ async function startSettingsFixture(port) {
     }
     if (request.method === 'GET' && pathname === '/v1/session') {
       return sendJson(200, { ok: true });
+    }
+    if (request.method === 'GET' && ['/v1/project-summaries','/v1/meeting-summaries'].includes(pathname)) {
+      return sendJson(200, {items: []});
     }
     if (request.method === 'GET' && pathname === '/v1/settings') {
       return sendJson(200, settings);
@@ -254,6 +258,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -380,6 +385,13 @@ async function stop(process) {
   process.kill('SIGTERM');
   await Promise.race([new Promise((resolve) => process.once('exit', resolve)), sleep(5000)]);
   if (process.exitCode === null) process.kill('SIGKILL');
+}
+
+if (process.argv.includes('--fixture-only')) {
+  const { holdFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await startSettingsFixture(port);
+  await holdFixture(port);
 }
 
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
@@ -673,6 +685,27 @@ try {
   await browser.click('[data-tour="nav-projects"]');
   await waitUntil(browser, 'Project navigation after activity', `return document.querySelector('.workspace-content')?.getAttribute('data-workspace-page') === 'projects';`, 10000);
 
+
+  // Keyboard entry and exit must preserve the current page and trigger focus.
+  for (const [key, index] of [['ArrowDown', 0], ['ArrowUp', -1]]) {
+    await browser.execute(`
+      const trigger = document.querySelector('.workspace-settings-trigger');
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }));
+    `);
+    await waitUntil(browser, 'focus menu edge', `
+      const items = Array.from(document.querySelectorAll('#app-settings-menu button[role^="menuitem"]:enabled'));
+      return items.at(${index}) === document.activeElement
+        && document.querySelectorAll('#app-settings-menu [role="menuitemradio"][aria-checked="true"]').length === 1
+        && Boolean(document.querySelector('#app-settings-menu [role="menuitemcheckbox"][aria-checked]'));
+    `, 5000);
+    await browser.execute("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await waitUntil(browser, 'restore menu trigger', `
+      return !document.querySelector('#app-settings-menu')
+        && document.activeElement.matches('.workspace-settings-trigger')
+        && document.querySelector('.workspace-content')?.dataset.workspacePage === 'projects';
+    `, 5000);
+  }
 
   const themeBefore = await browser.execute("return document.documentElement.getAttribute('data-theme');");
   await browser.click('.workspace-settings-trigger');

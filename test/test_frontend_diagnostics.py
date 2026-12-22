@@ -34,7 +34,7 @@ class FrontendDiagnosticContractTests(unittest.TestCase):
         accessories = (ROOT / "frontend/src/hooks/useMeetingAccessories.ts").read_text(encoding="utf-8")
         client = (ROOT / "frontend/src/api/apiClient.ts").read_text(encoding="utf-8")
         self.assertIn("useMeetingAccessories", page)
-        self.assertIn("ApiClient.getMeetingDiagnostics(recordingId)", accessories)
+        self.assertIn("ApiClient.getMeetingDiagnostics(recordingId, controller.signal)", accessories)
         self.assertIn("completed_with_warnings", page)
         self.assertIn("item.requested_backend", page)
         self.assertIn("item.actual_backend", page)

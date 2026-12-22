@@ -419,12 +419,14 @@ class SpeakerReviewApiTests(unittest.TestCase):
         })
         raw_export = services.transcriptions.root / services.transcriptions._file_name_for(transcription_id)
         original_text = json.loads(raw_export.read_text())["text"]
-        first = self.client.post(url + "/auto-link")
+        first = self.client.post(url + "/auto-link", headers={"X-ClosedRoom-Turn-Index": "1"})
         self.assertEqual(first.status_code, 200, first.text)
         result = first.json()
         self.assertEqual((result["status"], result["linked_segments"]), ("linked", 2))
-        self.assertEqual([s["provider_speaker"] for s in result["transcription"]["segments"]],
-                         ["system:S1", "system:S2"])
+        self.assertNotIn("segments", result["transcription"])
+        page = self.client.get(f"/v1/transcriptions/{transcription_id}/turns",
+                               params={"revision": result["transcription"]["turn_index"]["revision"]}).json()
+        self.assertEqual([s["provider_speaker"] for s in page["items"]], ["system:S1", "system:S2"])
         self.assertEqual(json.loads(raw_export.read_text())["text"], original_text)
         self.assertEqual(self.client.post(url + "/auto-link").json()["status"],
                          "undo_pending")
@@ -437,6 +439,40 @@ class SpeakerReviewApiTests(unittest.TestCase):
                         ["auto_link_suppressed"])
         self.assertEqual(self.client.post(url + "/auto-link").json()["status"],
                          "suppressed")
+
+    def test_paged_speaker_review_revision_commit_undo_and_stale_conflict(self):
+        headers = {"X-ClosedRoom-Turn-Index": "1"}
+        base_url = f"/v1/transcriptions/{self.id}"
+        original = self.client.get(base_url).json()
+        projection = self.client.get(base_url, headers=headers).json()
+        info = projection["turn_index"]
+        self.assertNotIn("segments", projection)
+        self.assertEqual(info["fingerprint"], fingerprint(original))
+        renamed = self.client.post(self.url, headers=headers, json={
+            "action": "rename", "cluster": "system:S1", "name": "Giulia",
+            "expected_fingerprint": info["fingerprint"],
+        })
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        changed = renamed.json()["transcription"]
+        self.assertNotIn("segments", changed)
+        rev = changed["turn_index"]["revision"]
+        self.assertNotEqual(info["revision"], rev)
+        page = self.client.get(base_url + "/turns", params={"revision": rev}).json()["items"]
+        self.assertEqual(page[0]["speaker_name"], "Giulia")
+        self.assertEqual([(t["id"], t["text"], t["start"], t["end"], t.get("words")) for t in page],
+                         [(t["id"], t["text"], t["start"], t["end"], t.get("words")) for t in original["segments"]])
+        self.assertEqual(self.client.get(base_url + "/turns", params={"revision": info["revision"]}).status_code, 409)
+        self.assertEqual(self.client.post(self.url, headers=headers, json={
+            "action": "rename", "cluster": "system:S2", "name": "Old",
+            "expected_fingerprint": info["fingerprint"],
+        }).status_code, 409)
+        undo = self.client.post(self.url + "/undo", headers=headers,
+                                json={"revision_id": renamed.json()["revision_id"]})
+        self.assertEqual(undo.status_code, 200, undo.text)
+        self.assertNotIn("segments", undo.json()["transcription"])
+        reverted = self.client.get(base_url).json()
+        self.assertEqual(reverted["segments"], original["segments"])
+        self.assertEqual(reverted["text"], original["text"])
 
     def test_read_only_speaker_timeline_without_asr_segments(self):
         from local_asr_server.app_services import get_services

@@ -25,6 +25,7 @@ class NemotronASRTests(unittest.TestCase):
         package = types.ModuleType("mlx_audio")
 
         output = StringIO()
+        progress = []
         with redirect_stdout(output), patch.dict(
             sys.modules, {"mlx_audio": package, "mlx_audio.stt": stt}
         ), patch("local_asr_server.transcriber.resolve_model", side_effect=lambda value: value):
@@ -32,7 +33,7 @@ class NemotronASRTests(unittest.TestCase):
                 audio_path="/tmp/audio.wav", model=NEMOTRON_STREAMING_MODEL,
                 language="it", task="transcribe", word_timestamps=False,
                 initial_prompt=None, temperature=None, condition_on_previous_text=False,
-                verbose=None,
+                verbose=None, progress_callback=progress.append,
             )
 
         stt.load.assert_called_once_with(NEMOTRON_STREAMING_MODEL)
@@ -40,7 +41,8 @@ class NemotronASRTests(unittest.TestCase):
         self.assertEqual(result["text"], "Ciao dal modello")
         self.assertEqual(result["segments"], [{"id": 0, "start": 1.25, "end": 2.5, "text": "Ciao dal modello"}])
         self.assertEqual(result["metadata"]["backend"], NEMOTRON_BACKEND)
-        self.assertIn("ASR_PROGRESS:2.500", output.getvalue())
+        self.assertEqual(progress[-1], {"phase": "transcribing", "processed_audio_seconds": 2.5})
+        self.assertEqual(output.getvalue(), "")
 
     def test_nemotron_empty_stream_returns_empty_transcription(self) -> None:
         model = Mock()

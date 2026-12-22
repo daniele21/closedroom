@@ -26,6 +26,11 @@ def speaker_attribution_digest(transcription: dict[str, Any]) -> str:
     # accidentally label every existing analysis stale on first Meeting load.
     # Resolve on a clone: this must never rewrite the source transcript.
     normalized = apply_speaker_labels(copy.deepcopy(transcription))
+    return effective_speaker_digest(normalized)
+
+
+def effective_speaker_digest(normalized: dict[str, Any]) -> str:
+    """Digest an already resolved snapshot without re-applying labels."""
     segments = []
     for index, segment in enumerate(normalized.get("segments") or []):
         if not isinstance(segment, dict):
@@ -75,8 +80,9 @@ def project_speaker_source_validity(
         for run in runs
     ):
         return list(runs)
-    digest = speaker_attribution_digest(transcription)
-    reviewed = _reviewed_speaker_identity(transcription)
+    digest = (transcription.get("turn_index") or {}).get("speaker_attribution_sha256") or speaker_attribution_digest(transcription)
+    turn_index = transcription.get("turn_index") or {}
+    reviewed = turn_index.get("reviewed_identity", _reviewed_speaker_identity(transcription))
     projected = []
     for run in runs:
         if run.get("status") != "completed" or run.get("transcription_id") != current_id:

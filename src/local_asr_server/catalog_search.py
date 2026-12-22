@@ -59,6 +59,7 @@ class CatalogMeetingSearch:
         limit: int = 25,
         project_name: str | None = None,
         archived: bool = False,
+        refresh_on_blank: bool = True,
     ) -> MeetingSearchPage:
         page = max(1, int(page))
         limit = max(1, min(int(limit), 50))
@@ -67,8 +68,11 @@ class CatalogMeetingSearch:
         offset = (page - 1) * limit
 
         with self.catalog.connection() as conn:
-            self._ensure_schema(conn)
-            self._refresh_dirty(conn)
+            # Empty metadata-only archive requests can defer all FTS work until
+            # the user actually searches text. Legacy callers keep eager refresh.
+            if terms or refresh_on_blank:
+                self._ensure_schema(conn)
+                self._refresh_dirty(conn)
 
             if terms:
                 match = " AND ".join(f'"{term}"*' for term in terms)

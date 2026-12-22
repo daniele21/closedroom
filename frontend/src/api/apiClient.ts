@@ -1,3 +1,5 @@
+import { invalidateTranscript, observeWorkspaceJob, observeWorkspaceJobs, onWorkspaceMutation } from "./workspaceInvalidation";
+
 export interface HealthResponse {
   ok: boolean;
   server: string;
@@ -232,6 +234,7 @@ export interface ASRTrackProgress {
   schema_version: number;
   kind: 'asr_track_progress';
   phase: string;
+  attempt?: number;
   track_id?: string | null;
   track_label?: string | null;
   track_index: number;
@@ -345,6 +348,13 @@ export interface ProjectItem {
   transcription: any;
   analysis: any;
   analysis_runs?: AnalysisRun[];
+}
+
+export interface ProjectSummary {
+  name: string;
+  is_unassigned: boolean;
+  meeting_count: number;
+  latest_meeting_at: string | null;
 }
 
 export interface Project {
@@ -544,6 +554,48 @@ export type {
 import type { VisualIntelligenceResponse, VisualIntelligenceResponseV2 } from './visualIntelligence';
 
 
+export interface TranscriptTurnIndex {
+  revision: string;
+  segment_count: number;
+  is_merged: boolean;
+  group_counts: Record<string, number>;
+  raw_clusters: string[];
+  last_end: number;
+  word_count: number;
+  speaker_labels: string[];
+  source_track_labels: string[];
+  has_audio_data: boolean;
+  has_timed_text: boolean;
+  has_generic_speaker: boolean;
+  has_verified_diarization: boolean;
+  fingerprint: string;
+}
+
+export interface TurnPage { revision: string; page: number; total: number; items: TranscriptionSegment[] }
+export interface TurnSearch { revision: string; total: number; ends: number[]; pages?: TurnPage[] }
+export interface TurnLocation { page: number; segment_id: number | null; anchored: boolean }
+export interface TurnContext { excerpt: string; speakers: string[]; start: number | null; end: number | null }
+export interface ParagraphFragment {
+  ordinal: number;
+  speaker_key: string;
+  speaker_name: string;
+  speaker_kind: 'literal' | 'unknown' | 'unattributed';
+  color_index: number;
+  continuation: 0 | 1 | boolean;
+  text: string;
+  before_text: string;
+  after_text: string;
+}
+export interface ParagraphPage {
+  revision: string;
+  page: number;
+  total: number;
+  word_count: number;
+  items: ParagraphFragment[];
+}
+export interface TurnLocations { revision: string; items: TurnLocation[] }
+export interface TurnContexts { revision: string; items: TurnContext[] }
+
 export interface Transcription {
   id: string;
   timestamp: string;
@@ -552,6 +604,7 @@ export interface Transcription {
   audio_filename: string;
   text: string;
   segments?: TranscriptionSegment[];
+  turn_index?: TranscriptTurnIndex;
   stats?: {
     outcome_status?: 'completed' | 'completed_with_warnings' | string;
     diagnostics?: EnrichmentDiagnostic[];
@@ -776,9 +829,18 @@ async function ensureSession(): Promise<void> {
       if (!response.ok) {
         throw new Error(`Session bootstrap failed: HTTP ${response.status}`);
       }
+    }).catch(error => {
+      sessionPromise = null;
+      throw error;
     });
   }
   return sessionPromise;
+}
+
+export class ApiResponseError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
 }
 
 async function request(url: string, options: RequestInit = {}, retrying = false): Promise<Response> {
@@ -786,9 +848,13 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
     await ensureSession();
   }
   const response = await fetch(url, { ...options, credentials: options.credentials ?? 'same-origin' });
-  if (response.ok) return response;
+  if (response.ok) {
+    onWorkspaceMutation(url, (options.method || "GET").toUpperCase());
+    return response;
+  }
   if (response.status === 401 && !isPublicRequest(url) && !retrying) {
     sessionPromise = null;
+    // Session renewal on the same local origin is not a workspace switch.
     await ensureSession();
     return request(url, options, true);
   }
@@ -803,7 +869,7 @@ async function request(url: string, options: RequestInit = {}, retrying = false)
       detail = bodyText;
     }
   }
-  throw new Error(detail);
+  throw new ApiResponseError(response.status, detail);
 }
 
 export const ApiClient = {
@@ -877,12 +943,24 @@ export const ApiClient = {
     return (await request('/v1/recordings')).json();
   },
 
-  async getRecording(recordingId: string): Promise<Recording> {
-    return (await request(`/v1/recordings/${recordingId}`)).json();
+  async getRecording(recordingId: string, signal?: AbortSignal): Promise<Recording> {
+    return (await request(`/v1/recordings/${recordingId}`, { signal })).json();
   },
 
   async listProjects(): Promise<{ items: Project[] }> {
     return (await request('/v1/projects')).json();
+  },
+
+  async listProjectSummaries(signal?: AbortSignal): Promise<{ items: ProjectSummary[] }> {
+    return (await request('/v1/project-summaries', { signal })).json();
+  },
+
+  async getProjectOverview(name: string, signal?: AbortSignal): Promise<{ project: Project }> {
+    return (await request(`/v1/project-overview?name=${encodeURIComponent(name)}`, { signal })).json();
+  },
+
+  async listMeetingSummaries(limit = 50, signal?: AbortSignal): Promise<{ items: Meeting[] }> {
+    return (await request(`/v1/meeting-summaries?limit=${limit}`, { signal })).json();
   },
 
   async recordingAudio(recordingId: string): Promise<Blob> {
@@ -893,12 +971,12 @@ export const ApiClient = {
     return (await request(`/v1/recordings/${recordingId}/project`)).json();
   },
 
-  async recordingIntelligence(recordingId: string): Promise<AudioIntelligence> {
-    return (await request(`/v1/recordings/${recordingId}/intelligence`)).json();
+  async recordingIntelligence(recordingId: string, signal?: AbortSignal): Promise<AudioIntelligence> {
+    return (await request(`/v1/recordings/${recordingId}/intelligence`, { signal })).json();
   },
 
-  async transcriptionSourceData(limit = 100): Promise<TranscriptionSourceData> {
-    return (await request(`/v1/transcription/source-data?limit=${limit}`)).json();
+  async transcriptionSourceData(limit = 100, includeRecordings = true, signal?: AbortSignal): Promise<TranscriptionSourceData> {
+    return (await request(`/v1/transcription/source-data?limit=${limit}&compact=true&include_recordings=${includeRecordings}`, { signal })).json();
   },
 
   async asrProviders(): Promise<any> {
@@ -1135,11 +1213,15 @@ export const ApiClient = {
   },
 
   async listActivities(signal?: AbortSignal): Promise<ActivitySnapshot> {
-    return (await request('/v1/activities', { signal })).json();
+    const snapshot: ActivitySnapshot = await (await request('/v1/activities', { signal })).json();
+    observeWorkspaceJobs(snapshot.items || []);
+    return snapshot;
   },
 
   async getJob(jobId: string): Promise<TranscriptionJob> {
-    return (await request(`/v1/jobs/${jobId}`)).json();
+    const job: TranscriptionJob = await (await request(`/v1/jobs/${jobId}`)).json();
+    observeWorkspaceJob(job);
+    return job;
   },
 
   async cancelJob(jobId: string): Promise<TranscriptionJob> {
@@ -1279,12 +1361,12 @@ export const ApiClient = {
     await request(`/v1/meetings/${encodeURIComponent(recordingId)}`, { method: 'DELETE' });
   },
 
-  async getMeeting(recordingId: string): Promise<Meeting> {
-    return (await request(`/v1/meetings/${recordingId}`)).json();
+  async getMeeting(recordingId: string, signal?: AbortSignal): Promise<Meeting> {
+    return (await request(`/v1/meetings/${recordingId}`, { signal, headers: { "X-ClosedRoom-Turn-Index": "1" } })).json();
   },
 
-  async getMeetingDiagnostics(recordingId: string): Promise<MeetingDiagnostics> {
-    return (await request(`/v1/meetings/${recordingId}/diagnostics`)).json();
+  async getMeetingDiagnostics(recordingId: string, signal?: AbortSignal): Promise<MeetingDiagnostics> {
+    return (await request(`/v1/meetings/${recordingId}/diagnostics`, { signal })).json();
   },
 
   async selectDirectory(): Promise<{ path: string | null; error?: string }> {
@@ -1295,12 +1377,48 @@ export const ApiClient = {
     return (await request('/v1/system/select-file', { method: 'POST' })).json();
   },
 
-  async listTranscriptions(page = 1, limit = 10): Promise<{ items: Transcription[]; total: number; page: number; limit: number }> {
-    return (await request(`/v1/transcriptions?page=${page}&limit=${limit}`)).json();
+  async listTranscriptions(page = 1, limit = 10, compact = false, signal?: AbortSignal): Promise<{ items: Transcription[]; total: number; page: number; limit: number }> {
+    return (await request(`/v1/transcriptions?page=${page}&limit=${limit}${compact ? "&compact=true" : ""}`, { signal })).json();
   },
 
-  async getTranscription(id: string): Promise<Transcription> {
-    return (await request(`/v1/transcriptions/${id}`)).json();
+  async transcriptPage(id: string, revision: string, page: number, signal?: AbortSignal): Promise<TurnPage> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns?page=${page}&revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async searchTranscriptTurns(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query, include_pages: true }), signal,
+    })).json();
+  },
+
+  async locateTranscriptTurns(id: string, revision: string, timestamps: number[], marker: boolean, signal?: AbortSignal): Promise<TurnLocations> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/locate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, timestamps, marker }), signal,
+    })).json();
+  },
+
+  async transcriptContexts(id: string, revision: string, timestamps: number[], signal?: AbortSignal): Promise<TurnContexts> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/turns/contexts`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, timestamps }), signal,
+    })).json();
+  },
+
+  async transcriptParagraphPage(id: string, revision: string, page: number, signal?: AbortSignal): Promise<ParagraphPage> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs?page=${page}&revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async searchTranscriptParagraphs(id: string, revision: string, query: string, signal?: AbortSignal): Promise<TurnSearch> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/paragraphs/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, query }), signal,
+    })).json();
+  },
+
+  async transcriptPlainText(id: string, revision: string, signal?: AbortSignal): Promise<{ revision: string; text: string }> {
+    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/text?revision=${encodeURIComponent(revision)}`, { signal })).json();
+  },
+
+  async getTranscription(id: string, signal?: AbortSignal, paged = false): Promise<Transcription> {
+    return (await request(`/v1/transcriptions/${id}`, { signal, headers: paged ? { "X-ClosedRoom-Turn-Index": "1" } : undefined })).json();
   },
 
   async deleteTranscription(id: string): Promise<{ ok: boolean }> {
@@ -1319,20 +1437,20 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions/${id}/split`, { method: 'POST' })).json();
   },
 
-  async recordingVisualFrames(recordingId: string): Promise<{ items: RecordingVisualFrame[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/visual-frames`)).json();
+  async recordingVisualFrames(recordingId: string, signal?: AbortSignal, countOnly = false): Promise<{ items: RecordingVisualFrame[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/visual-frames${countOnly ? "?count_only=true" : ""}`, { signal })).json();
   },
 
   async captureDisplays(): Promise<{ displays: CaptureDisplay[]; reason?: string | null }> {
     return (await request('/v1/capture/displays')).json();
   },
 
-  async recordingScreenshots(recordingId: string): Promise<{ items: RecordingScreenshot[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/screenshots`)).json();
+  async recordingScreenshots(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingScreenshot[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/screenshots`, { signal })).json();
   },
 
-  async recordingNotes(recordingId: string): Promise<{ items: RecordingNote[]; total: number }> {
-    return (await request(`/v1/recordings/${recordingId}/notes`)).json();
+  async recordingNotes(recordingId: string, signal?: AbortSignal): Promise<{ items: RecordingNote[]; total: number }> {
+    return (await request(`/v1/recordings/${recordingId}/notes`, { signal })).json();
   },
 
   async recordingNoteAnchor(recordingId: string): Promise<{
@@ -1396,15 +1514,17 @@ export const ApiClient = {
     await request(`/v1/recordings/${recordingId}/screenshots/${screenshotId}`, { method: 'DELETE' });
   },
 
-  async autoLinkVerifiedSpeakers(id: string): Promise<{
+  async autoLinkVerifiedSpeakers(id: string, paged = false): Promise<{
     status: 'linked' | 'undo_pending' | 'no_timed_text' | 'no_verified_diarization' | 'no_safe_matches' | 'suppressed';
     linked_segments: number;
     transcription?: Transcription;
     revision_id?: string;
   }> {
-    return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/auto-link`, {
-      method: 'POST',
+    const result = await (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/auto-link`, {
+      method: 'POST', headers: paged ? { 'X-ClosedRoom-Turn-Index': '1' } : undefined,
     })).json();
+    if (result.status === 'linked') invalidateTranscript(id);
+    return result;
   },
 
   async getSpeakerReview(id: string): Promise<SpeakerReviewInfo> {
@@ -1425,15 +1545,15 @@ export const ApiClient = {
     return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/samples`)).json();
   },
 
-  async commitSpeakerReview(id: string, action: SpeakerReviewAction): Promise<{ transcription: Transcription; revision_id: string }> {
+  async commitSpeakerReview(id: string, action: SpeakerReviewAction, paged = false): Promise<{ transcription: Transcription; revision_id: string }> {
     return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(paged ? { 'X-ClosedRoom-Turn-Index': '1' } : {}) }, body: JSON.stringify(action),
     })).json();
   },
 
-  async undoSpeakerReview(id: string, revisionId: string): Promise<{ transcription: Transcription }> {
+  async undoSpeakerReview(id: string, revisionId: string, paged = false): Promise<{ transcription: Transcription }> {
     return (await request(`/v1/transcriptions/${encodeURIComponent(id)}/speaker-review/undo`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(paged ? { 'X-ClosedRoom-Turn-Index': '1' } : {}) },
       body: JSON.stringify({ revision_id: revisionId }),
     })).json();
   },

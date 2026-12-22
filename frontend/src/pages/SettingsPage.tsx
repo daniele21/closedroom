@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bug, ChevronDown, PanelTop, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { AccessibilityStatus, ApiClient, MenuBarStatus, Settings } from '../api/apiClient';
 import {
@@ -56,12 +56,14 @@ function meetingDeliveryLabel(state: string, lang: string): string {
   return (lang === 'it' ? it : en)[state] ?? state;
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saveAction, setSaveAction] = useState<'stay' | 'return' | null>(null);
+  const saving = saveAction !== null;
+  const submitting = useRef(false);
 
   const [recordingsDir, setRecordingsDir] = useState('');
   const [transcriptionsDir, setTranscriptionsDir] = useState('');
@@ -324,9 +326,14 @@ export default function SettingsPage() {
     }
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSaving(true);
+    if (submitting.current) return;
+    const form = event.currentTarget;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const returnAfterSave = submitter?.hasAttribute('data-save-return') === true;
+    submitting.current = true;
+    setSaveAction(returnAfterSave ? 'return' : 'stay');
     try {
       const payload: Partial<Settings> = {
         transcriptions_dir: transcriptionsDir.trim(),
@@ -384,12 +391,16 @@ export default function SettingsPage() {
           showToast(lang === 'it' ? 'Notifiche non disponibili: puoi registrare dalla menu bar.' : 'Notifications unavailable: recording remains available from the menu bar.', 'warning');
         });
       }
+      // A late response must not navigate away from another workspace page.
+      if (!form.isConnected) return;
       showToast(t('settings.successSave'), 'success');
-      await loadSettings();
+      if (returnAfterSave) onReturn();
+      else await loadSettings();
     } catch (err: any) {
       showToast(err.message || (lang === 'it' ? 'Errore nel salvataggio delle impostazioni' : 'Failed to save settings'), 'error');
     } finally {
-      setSaving(false);
+      submitting.current = false;
+      setSaveAction(null);
     }
   };
 
@@ -412,21 +423,60 @@ export default function SettingsPage() {
       ? 'Gemini cloud'
       : (lang === 'it' ? 'Configurazione personalizzata' : 'Custom configuration');
 
+  const sections = [
+    ['pref-storage', t('settings.storageTitle')],
+    ['pref-meeting', lang === 'it' ? 'Riunioni' : 'Meetings'],
+    ['pref-privacy', 'Privacy'],
+    ['pref-detection', lang === 'it' ? 'Rilevamento' : 'Detection'],
+    ['pref-menu', lang === 'it' ? 'Barra dei menu' : 'Menu bar'],
+    ['pref-models', lang === 'it' ? 'Modelli e provider' : 'Models and providers'],
+    ['pref-diagnostics', lang === 'it' ? 'Diagnostica' : 'Diagnostics'],
+  ] as const;
+
+  // Section jumps must not overwrite the workspace hash or submit unsaved preferences.
+  const jumpToSection = (id: string) => {
+    const target = document.getElementById(id);
+    if (!target) return;
+    if (id === 'pref-models') setShowAdvancedProcessing(true);
+    if (id === 'pref-diagnostics') setShowDiagnostics(true);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <header className="border-b border-border-subtle pb-3">
-        <h2 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h2>
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onReturn} data-settings-return>
+          {lang === 'it' ? '← Indietro' : '← Back'}
+        </Button>
+        <h1 className="text-2xl font-bold text-text-primary">{t('settings.title')}</h1>
         <p className="mt-1 text-sm text-text-secondary">
           {lang === 'it'
-            ? 'Qui imposti preferenze comprensibili. Provider, modelli e runtime restano disponibili solo quando vuoi controllarli esplicitamente.'
-            : 'Set understandable preferences here. Providers, models and runtimes stay available only when you explicitly want to control them.'}
+            ? 'Vai a una sezione. Per applicare le modifiche salva in fondo alla pagina.'
+            : 'Jump to a section. Save changes at the bottom of the page.'}
         </p>
+        <nav
+          aria-label={lang === 'it' ? 'Sezioni delle impostazioni' : 'Settings sections'}
+          className="mt-4 flex flex-wrap gap-2"
+        >
+          {sections.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={id}
+              onClick={() => jumpToSection(id)}
+              className="rounded-lg border border-border-subtle px-3 py-2 text-sm font-medium text-text-secondary hover:bg-bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-border-focus"
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </header>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h3>
+            <h2 id="pref-storage" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">{t('settings.storageTitle')}</h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it' ? 'Scegli dove desideri conservare le registrazioni, senza modificare il funzionamento locale.' : 'Choose where you want recordings stored, without changing local processing.'}
             </p>
@@ -476,7 +526,7 @@ export default function SettingsPage() {
           {storagePreference === 'gcs' && (
             <div className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning/5 p-4" data-storage-gcs-preparation="true">
               <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Preparazione GCS' : 'GCS preparation'}</h4>
+                <h3 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Preparazione GCS' : 'GCS preparation'}</h3>
                 <Badge variant="warning">{lang === 'it' ? 'Non attivo' : 'Not active'}</Badge>
               </div>
               <p className="text-xs text-text-secondary" role="status">
@@ -522,9 +572,9 @@ export default function SettingsPage() {
           </div>
           <div className="border-t border-border-subtle pt-4" data-storage-retention-preference="true">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-semibold text-text-primary">
+              <h3 className="text-sm font-semibold text-text-primary">
                 {lang === 'it' ? 'Ridondanza audio su Mac' : 'Mac audio redundancy'}
-              </h4>
+              </h3>
               <Badge variant="warning">
                 {lang === 'it' ? 'Pulizia non disponibile' : 'Cleanup unavailable'}
               </Badge>
@@ -555,9 +605,9 @@ export default function SettingsPage() {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">
+            <h2 id="pref-meeting" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Meeting' : 'Meetings'}
-            </h3>
+            </h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it'
                 ? 'Preferenze che cambiano il risultato, non il motore che ClosedRoom usa per ottenerlo.'
@@ -577,9 +627,9 @@ export default function SettingsPage() {
 
         <Card className="flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-text-primary">
+            <h2 id="pref-privacy" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Privacy e processing' : 'Privacy & processing'}
-            </h3>
+            </h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it'
                 ? 'ClosedRoom usa le scelte correnti automaticamente. Apri Avanzate solo se vuoi cambiare provider o modello.'
@@ -599,9 +649,9 @@ export default function SettingsPage() {
         </Card>
 
         <Card className="flex flex-col gap-3" data-settings-meeting-detection="true">
-          <h3 className="text-sm font-semibold text-text-primary">
+          <h2 id="pref-detection" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Rilevamento riunioni' : 'Meeting detection'}
-          </h3>
+          </h2>
           <p className="text-xs text-text-secondary">
             {lang === 'it'
               ? 'Quando Zoom o Teams usano il microfono, ClosedRoom può proporti di registrare. Il rilevamento avviene sul Mac senza ascoltare l’audio. Non registra senza un tuo click.'
@@ -681,7 +731,7 @@ export default function SettingsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <PanelTop className="h-4 w-4 text-text-muted" aria-hidden="true" />
-                  <h3 className="text-sm font-semibold text-text-primary">Menu bar</h3>
+                  <h2 id="pref-menu" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">Menu bar</h2>
                 </div>
                 <p className="mt-1 text-xs text-text-muted">
                   {lang === 'it'
@@ -761,6 +811,7 @@ export default function SettingsPage() {
         <Card className="overflow-hidden p-0">
           <button
             type="button"
+            id="pref-models"
             onClick={() => setShowAdvancedProcessing((open) => !open)}
             aria-expanded={showAdvancedProcessing}
             aria-controls="settings-advanced-processing"
@@ -786,7 +837,7 @@ export default function SettingsPage() {
             <div id="settings-advanced-processing" className="flex flex-col gap-6 border-t border-border-subtle p-5">
               <section className="flex flex-col gap-4">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">{t('settings.transcriptionDefaultsTitle')}</h4>
+                  <h3 className="text-sm font-semibold text-text-primary">{t('settings.transcriptionDefaultsTitle')}</h3>
                   <p className="mt-1 text-xs text-text-muted">{t('settings.transcriptionDefaultsDesc')}</p>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -850,7 +901,7 @@ export default function SettingsPage() {
 
               <section className="flex flex-col gap-4 border-t border-border-subtle pt-5">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">{t('settings.aiAnalysisTitle')}</h4>
+                  <h3 className="text-sm font-semibold text-text-primary">{t('settings.aiAnalysisTitle')}</h3>
                   <p className="mt-1 text-xs text-text-muted">
                     {lang === 'it'
                       ? 'Override espliciti per note e analisi.'
@@ -902,9 +953,9 @@ export default function SettingsPage() {
 
               <section className="flex flex-col gap-4 border-t border-border-subtle pt-5">
                 <div>
-                  <h4 className="text-sm font-semibold text-text-primary">
+                  <h3 className="text-sm font-semibold text-text-primary">
                     {lang === 'it' ? 'Override workflow' : 'Workflow overrides'}
-                  </h4>
+                  </h3>
                   <p className="mt-1 text-xs text-text-muted">
                     {lang === 'it'
                       ? 'Compatibilità e controlli esperti. ClosedRoom li renderà progressivamente automatici o on-demand.'
@@ -954,6 +1005,7 @@ export default function SettingsPage() {
         <Card className="overflow-hidden p-0">
           <button
             type="button"
+            id="pref-diagnostics"
             onClick={() => setShowDiagnostics((open) => !open)}
             aria-expanded={showDiagnostics}
             aria-controls="settings-developer-diagnostics"
@@ -979,10 +1031,10 @@ export default function SettingsPage() {
             <div id="settings-developer-diagnostics" className="flex flex-col gap-5 border-t border-border-subtle p-5">
               {localProvider && (
                 <section className="flex flex-col gap-4">
-                  <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
                     <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                     {lang === 'it' ? 'Runtime locale' : 'Local runtime'}
-                  </h4>
+                  </h3>
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <Select label={t('settings.localLlmMode')} value={localLlmMode} onChange={(event) => setLocalLlmMode(event.target.value as LocalLlmMode)}>
                       <option value="auto">{t('settings.localLlmModeAuto')}</option>
@@ -1035,7 +1087,7 @@ export default function SettingsPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <Bug className="h-4 w-4 text-text-muted" aria-hidden="true" />
-                        <h4 className="text-sm font-semibold text-text-primary">{t('settings.localLlmServiceTitle')}</h4>
+                        <h3 className="text-sm font-semibold text-text-primary">{t('settings.localLlmServiceTitle')}</h3>
                         <Badge variant={llmService?.status === 'ready' ? 'success' : llmService?.status === 'failed' || llmService?.status === 'crashed' ? 'danger' : 'warning'}>
                           {llmService?.status || 'unknown'}
                         </Badge>
@@ -1105,9 +1157,14 @@ export default function SettingsPage() {
           </Card>
         )}
 
-        <div className="flex justify-end">
-          <Button type="submit" size="lg" isLoading={saving} className="w-full sm:w-auto">
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button type="submit" variant="secondary" size="lg" disabled={saving}
+            isLoading={saveAction === 'stay'} className="w-full sm:w-auto">
             {t('settings.btnSave')}
+          </Button>
+          <Button type="submit" data-save-return size="lg" disabled={saving}
+            isLoading={saveAction === 'return'} className="w-full sm:w-auto">
+            {lang === 'it' ? 'Salva e torna' : 'Save and return'}
           </Button>
         </div>
       </form>

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -11,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from local_asr_server.transcriber import transcribe_file_sync
+from local_asr_server.runtime.asr_progress import PHASES, seconds
 
 
 class ASRWorkerRunner(Protocol):
@@ -28,7 +28,6 @@ class InProcessASRWorkerRunner:
 
     def transcribe(self, **kwargs: Any) -> dict[str, Any]:
         kwargs.pop("job", None)
-        kwargs.pop("progress_callback", None)
         return self.transcribe_func(**kwargs)
 
 
@@ -69,7 +68,7 @@ class ASRProcessRunner:
         error_msg = None
         started_at = time.monotonic()
         last_progress_at = 0.0
-        processed_audio_seconds = 0.0
+        latest = {"phase": "preparing_audio", "processed_audio_seconds": 0.0, "attempt": 1}
         
         q = queue.Queue()
         
@@ -107,29 +106,21 @@ class ASRProcessRunner:
                     if line.strip():
                         try:
                             data = json.loads(line)
+                            if not isinstance(data, dict):
+                                continue
                             if data.get("type") == "progress":
-                                message = str(data.get("message") or "")
-                                structured_seconds = data.get("processed_audio_seconds")
-                                if structured_seconds is not None:
-                                    processed_audio_seconds = max(processed_audio_seconds, float(structured_seconds))
-                                else:
-                                    matches = re.findall(
-                                        r"(?:\d{1,2}:)?(\d{1,2}):(\d{2}(?:\.\d+)?)",
-                                        message,
-                                    )
-                                    if matches:
-                                        minutes, seconds = matches[-1]
-                                        processed_audio_seconds = max(
-                                            processed_audio_seconds,
-                                            float(minutes) * 60 + float(seconds),
-                                        )
-                                if progress_callback:
-                                    progress_callback({
-                                        "phase": data.get("phase") or "transcribing",
-                                        "processed_audio_seconds": processed_audio_seconds,
-                                        "message": message,
-                                    })
-                                    last_progress_at = time.monotonic()
+                                phase = data.get("phase")
+                                value = seconds(data.get("processed_audio_seconds"))
+                                attempt = data.get("attempt", 1)
+                                if isinstance(phase, str) and phase in PHASES and type(attempt) is int and attempt >= latest["attempt"]:
+                                    if attempt > latest["attempt"]:
+                                        latest["processed_audio_seconds"] = 0.0
+                                    latest.update(phase=phase, attempt=attempt)
+                                    if value is not None:
+                                        latest["processed_audio_seconds"] = max(latest["processed_audio_seconds"], value)
+                                    if progress_callback:
+                                        progress_callback(dict(latest))
+                                        last_progress_at = time.monotonic()
                             elif data.get("type") == "result":
                                 result = data.get("data")
                             elif data.get("type") == "error":
@@ -142,8 +133,7 @@ class ASRProcessRunner:
                     now = time.monotonic()
                     if progress_callback and now - last_progress_at >= 1.0:
                         progress_callback({
-                            "phase": "transcribing",
-                            "processed_audio_seconds": processed_audio_seconds,
+                            **latest,
                             "elapsed_seconds": now - started_at,
                             "audio_duration_seconds": audio_duration_seconds,
                         })

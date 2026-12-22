@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClient, AudioIntelligence, MeetingDiagnostics, RecordingNote, RecordingScreenshot } from '../api/apiClient';
+import { workspaceCache } from '../api/queryCache';
 
 export type VisualFramesState = 'idle' | 'loading' | 'ready' | 'error';
 export type ScreenshotsState = 'idle' | 'loading' | 'ready' | 'error';
@@ -16,36 +17,46 @@ interface MeetingAccessoriesOptions {
 function useMeetingItemList<T>(
   recordingId: string | null,
   demoMode: boolean,
-  fetchItems: (id: string) => Promise<{ items: T[] }>,
+  suffix: 'notes' | 'screenshots',
+  fetchItems: (id: string, signal?: AbortSignal) => Promise<{ items: T[] }>,
 ) {
   const [items, setItems] = useState<T[]>([]);
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const generationRef = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     if (!recordingId || demoMode) return;
     const generation = ++generationRef.current;
-    setState('loading');
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const key = `meeting:${recordingId}:${suffix}`;
+    const cached = workspaceCache.peek<{ items: T[] }>(key);
+    if (cached) setItems(cached.items || []);
+    setState(cached ? 'ready' : 'loading');
     try {
-      const payload = await fetchItems(recordingId);
+      const payload = await workspaceCache.read(key, (signal) => fetchItems(recordingId, signal),
+        { force, signal: controller.signal });
       if (generation !== generationRef.current) return;
       setItems(payload.items || []);
       setState('ready');
     } catch {
       if (generation !== generationRef.current) return;
-      setItems([]);
       setState('error');
     }
-  }, [demoMode, fetchItems, recordingId]);
+  }, [demoMode, fetchItems, recordingId, suffix]);
 
   const reset = useCallback(() => {
     generationRef.current += 1;
+    controllerRef.current?.abort();
     setItems([]);
     setState('idle');
   }, []);
 
   const invalidate = useCallback(() => {
     generationRef.current += 1;
+    controllerRef.current?.abort();
   }, []);
 
   return { items, state, load, reset, invalidate };
@@ -60,6 +71,9 @@ export function useMeetingAccessories({
   const [audioIntelligenceState, setAudioIntelligenceState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [audioIntelligenceError, setAudioIntelligenceError] = useState<string | null>(null);
   const audioIntelligenceGenerationRef = useRef(0);
+  const audioControllerRef = useRef<AbortController | null>(null);
+  const diagnosticsControllerRef = useRef<AbortController | null>(null);
+  const visualFramesControllerRef = useRef<AbortController | null>(null);
   const [diagnosticReport, setDiagnosticReport] = useState<MeetingDiagnostics | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
@@ -72,14 +86,14 @@ export function useMeetingAccessories({
     load: loadScreenshots,
     reset: resetScreenshots,
     invalidate: invalidateScreenshots,
-  } = useMeetingItemList<RecordingScreenshot>(recordingId, demoMode, ApiClient.recordingScreenshots);
+  } = useMeetingItemList<RecordingScreenshot>(recordingId, demoMode, 'screenshots', ApiClient.recordingScreenshots);
   const {
     items: notes,
     state: notesState,
     load: loadNotes,
     reset: resetNotes,
     invalidate: invalidateNotes,
-  } = useMeetingItemList<RecordingNote>(recordingId, demoMode, ApiClient.recordingNotes);
+  } = useMeetingItemList<RecordingNote>(recordingId, demoMode, 'notes', ApiClient.recordingNotes);
 
   const diagnosticsGenerationRef = useRef(0);
   const visualFramesGenerationRef = useRef(0);
@@ -88,10 +102,13 @@ export function useMeetingAccessories({
   const loadAudioIntelligence = useCallback(async () => {
     if (!recordingId || demoMode) return;
     const generation = ++audioIntelligenceGenerationRef.current;
+    audioControllerRef.current?.abort();
+    const controller = new AbortController();
+    audioControllerRef.current = controller;
     setAudioIntelligenceState('loading');
     setAudioIntelligenceError(null);
     try {
-      const result = await ApiClient.recordingIntelligence(recordingId);
+      const result = await ApiClient.recordingIntelligence(recordingId, controller.signal);
       if (generation !== audioIntelligenceGenerationRef.current) return;
       setAudioIntelligence(result);
       setAudioIntelligenceState('ready');
@@ -108,10 +125,13 @@ export function useMeetingAccessories({
   const loadDiagnostics = useCallback(async () => {
     if (!recordingId || demoMode) return;
     const generation = ++diagnosticsGenerationRef.current;
+    diagnosticsControllerRef.current?.abort();
+    const controller = new AbortController();
+    diagnosticsControllerRef.current = controller;
     setDiagnosticsLoading(true);
     setDiagnosticsError(null);
     try {
-      const report = await ApiClient.getMeetingDiagnostics(recordingId);
+      const report = await ApiClient.getMeetingDiagnostics(recordingId, controller.signal);
       if (generation !== diagnosticsGenerationRef.current) return;
       setDiagnosticReport(report);
     } catch (err: any) {
@@ -129,10 +149,13 @@ export function useMeetingAccessories({
   const loadVisualFrames = useCallback(async () => {
     if (!recordingId || demoMode) return;
     const generation = ++visualFramesGenerationRef.current;
+    visualFramesControllerRef.current?.abort();
+    const controller = new AbortController();
+    visualFramesControllerRef.current = controller;
     setVisualFramesState('loading');
     setVisualFramesError(null);
     try {
-      const visualFrames = await ApiClient.recordingVisualFrames(recordingId);
+      const visualFrames = await ApiClient.recordingVisualFrames(recordingId, controller.signal, true);
       if (generation !== visualFramesGenerationRef.current) return;
       setVisualFrameCount(visualFrames.total || 0);
       setVisualFramesState('ready');
@@ -162,6 +185,9 @@ export function useMeetingAccessories({
     resetNotes();
 
     return () => {
+      audioControllerRef.current?.abort();
+      diagnosticsControllerRef.current?.abort();
+      visualFramesControllerRef.current?.abort();
       audioIntelligenceGenerationRef.current += 1;
       diagnosticsGenerationRef.current += 1;
       visualFramesGenerationRef.current += 1;

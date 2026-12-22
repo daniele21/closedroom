@@ -257,6 +257,8 @@ class CatalogStore:
         self._ensure_column(conn, "analysis_runs", "period_end", "TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_analysis_runs_type ON analysis_runs(analysis_type, created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_analysis_runs_pipeline ON analysis_runs(pipeline_run_id)")
+        from local_asr_server.transcript_turn_index import install_turn_index
+        install_turn_index(conn)
 
     def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()

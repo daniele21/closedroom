@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -481,6 +482,7 @@ class Browser {
             ...(process.env.CI_CHROME_BINARY ? { binary: process.env.CI_CHROME_BINARY } : {}), args: ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1280,900', '--force-device-scale-factor=1', '--disable-background-networking', '--disable-default-apps'] },
     } } });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
   async close() { if (this.sessionId) { try { await webdriver(this.port, 'DELETE', this.p('')); } catch {} } }
   async navigate(url) { await webdriver(this.port, 'POST', this.p('/url'), { url }); }
@@ -557,6 +559,12 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 const backendPort = await freePort();
@@ -586,7 +594,10 @@ try {
   await checkpoint(browser, '01-overlay-recording');
 
   const expanded = await browser.execute(`
-    const button = Array.from(document.querySelectorAll('button')).find((node) => node.title === 'Dettagli' || node.title === 'Details');
+    const button = Array.from(document.querySelectorAll('button[aria-expanded="false"]')).find(
+      (node) => ['Mostra dettagli', 'Show details'].includes(node.getAttribute('aria-label')) &&
+        node.title === node.getAttribute('aria-label'),
+    );
     if (!button) return false; button.click(); return true;
   `);
   if (!expanded) throw new Error('overlay details control not found');
@@ -753,6 +764,18 @@ try {
   await waitText(browser, ['Screenshot · 00:12'], 10000);
   await waitText(browser, ['Your note · 00:14'], 10000);
   await checkpoint(browser, '04-meeting-notes-cited');
+  for (const kind of ['notes', 'screenshots', 'all']) {
+    await browser.clickCss(`[data-source-filter="${kind}"]`);
+    await waitSelector(browser, `[data-source-filter="${kind}"][aria-pressed="true"]`, 5000, true);
+    const visible = await browser.execute(`
+      const gallery = document.querySelector('[data-meeting-notes-sources]');
+      return { notes: !!gallery.querySelector('[data-meeting-user-note-id]'),
+        screenshots: !!gallery.querySelector('[data-key-moment-id]') };
+    `);
+    if (visible.notes !== (kind !== 'screenshots') || visible.screenshots !== (kind !== 'notes')) {
+      throw new Error('Unexpected source visibility for ' + kind);
+    }
+  }
 
   // Visual enrichment is disclosure-driven. The saved Meeting may already open
   // on Analysis when notes exist, which is itself a valid disclosure; otherwise

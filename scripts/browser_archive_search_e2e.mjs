@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -155,7 +156,14 @@ function fixtureServer(port) {
       counts.detail += 1;
       return json(res, 200, archiveMeeting);
     }
-    if (url.pathname === '/v1/meetings') {
+    if (url.pathname === '/v1/project-summaries') {
+      return json(res, 200, { items: [{ name: 'Archive E2E', is_unassigned: false, meeting_count: recentMeetings.length, latest_meeting_at: recentMeetings[0].created_at }] });
+    }
+    if (url.pathname === '/v1/project-overview') {
+      const name = url.searchParams.get('name');
+      return name === 'Archive E2E' ? json(res, 200, { project: { name, is_unassigned: false, items: recentMeetings.map(({recording, transcription, analysis_runs}) => ({ recording, transcription, analysis_runs })) } }) : json(res, 404, {detail: 'Unknown project'});
+    }
+    if (url.pathname === '/v1/meeting-summaries' || url.pathname === '/v1/meetings') {
       if (url.searchParams.has('q')) {
         counts.search += 1;
         const query = (url.searchParams.get('q') || '').toLowerCase();
@@ -167,7 +175,9 @@ function fixtureServer(port) {
           ? (query.includes('sequoia') ? [archivedMeeting] : [])
           : (query.includes('sequoia') ? [archiveMeeting] : recentMeetings);
         return json(res, 200, {
-          items: items.slice((page - 1) * limit, page * limit),
+          items: items.slice((page - 1) * limit, page * limit).map(item => url.pathname === "/v1/meeting-summaries"
+            ? { id: item.id, recording: { title: item.recording.title, archived_at: item.recording.archived_at },
+                project_name: item.project_name, created_at: item.created_at } : item),
           total: isArchived ? items.length : (query.includes('sequoia') ? 1 : 130),
           page,
           limit,
@@ -242,6 +252,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -372,6 +383,12 @@ async function stop(process) {
   if (process.exitCode === null) process.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 const backendPort = await freePort();
@@ -434,7 +451,7 @@ try {
 
   await browser.execute('window.history.back(); return true;');
   await waitText(browser, ['Weekly planning'], 8000, true);
-  await browser.commandK();
+  // The result should return to the search dialog without a second shortcut.
   await waitText(browser, ['Archive source meeting'], 8000, true);
   const restored = await browser.execute("return document.querySelector('#dashboard-meeting-search')?.value || ''; ");
   if (restored !== 'sequoia') throw new Error(`search query was not restored after back navigation: ${restored}`);

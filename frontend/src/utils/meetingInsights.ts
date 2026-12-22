@@ -131,7 +131,7 @@ export function isWithinTimeRange(value: string | undefined, range: ResolvedTime
   return true;
 }
 
-export function meetingTitle(meeting: Meeting): string {
+export function meetingTitle(meeting: Pick<Meeting, 'id'> & { recording: Pick<Recording, 'title'> }): string {
   return meeting.recording.title || `Meeting ${meeting.id.slice(0, 8)}`;
 }
 

@@ -6,7 +6,7 @@ import { useTranslation } from '../../i18n/i18n';
 
 const meterBars = [28, 46, 58, 72, 64, 84, 68, 52, 76, 61, 44, 66, 89, 70, 48, 32];
 
-export function TourRecordingMock() {
+export default function TourRecordingMock() {
   const { t } = useTranslation();
 
   return (

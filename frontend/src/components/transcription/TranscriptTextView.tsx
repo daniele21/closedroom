@@ -1,3 +1,7 @@
+import { searchPages, searchFromEnds, splitSearchText } from './transcriptSearch';
+import { useTurnPage, useTurnPagePrefetch, useTurnSearch, useTurnLocations, TURN_PAGE_SIZE, type PagedTranscript } from './useTurnQueries';
+import { orderedForMarkers, placeMarkers } from './placeMarkers';
+import { useTranscriptJump, type TranscriptJump } from './useTranscriptJump';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { RecordingNote, RecordingScreenshot, TranscriptionSegment } from '../../api/apiClient';
 import { formatTime } from '../../utils/formatters';
@@ -12,6 +16,7 @@ import {
 
 interface TranscriptTextViewProps {
   segments: TranscriptionSegment[];
+  paged?: PagedTranscript;
   speakerMappings: SpeakerDisplayMapping[];
   sourceTrackLabels?: string[];
   initialDisplayMode?: 'conversation' | 'detailed';
@@ -19,7 +24,7 @@ interface TranscriptTextViewProps {
   onReassignTurn?: (segment: TranscriptionSegment, target: string | null) => Promise<void>;
   onRefreshTranscript?: () => Promise<void>;
   turnOverrides?: Record<string, string>;
-  jumpToTime?: number | null;
+  jumpToTime?: TranscriptJump | null;
   onTimestampClick?: (time: number) => void;
   currentTime?: number;
   screenshots?: RecordingScreenshot[];
@@ -29,7 +34,8 @@ interface TranscriptTextViewProps {
   onDeleteNote?: (note: RecordingNote) => Promise<void>;
 }
 
-const SEGMENTS_PER_PAGE = 25;
+const SEGMENTS_PER_PAGE = TURN_PAGE_SIZE;
+const EMPTY_SEARCH_TURNS: TranscriptionSegment[] = [];
 
 // 8 colori armoniosi HSL per gli speaker
 const SPEAKER_COLORS = [
@@ -64,6 +70,7 @@ function energyBadge(energy: string | null | undefined) {
  */
 export default function TranscriptTextView({
   segments,
+  paged,
   speakerMappings,
   sourceTrackLabels = [],
   initialDisplayMode = 'detailed',
@@ -82,15 +89,11 @@ export default function TranscriptTextView({
 }: TranscriptTextViewProps) {
   const { lang } = useTranslation();
   const [currentPage, setCurrentPage] = useState(0);
-  // A jump from the voice timeline must reveal the corresponding transcript
-  // page, not merely seek the hidden audio player.
-  useEffect(() => {
-    if (jumpToTime == null || !Number.isFinite(jumpToTime) || !segments.length) return;
-    const containing = segments.findIndex((segment) => segment.start <= jumpToTime && segment.end >= jumpToTime);
-    const closest = containing >= 0 ? containing : segments.findIndex((segment) => segment.start >= jumpToTime);
-    const index = closest >= 0 ? closest : segments.length - 1;
-    setCurrentPage(Math.floor(index / SEGMENTS_PER_PAGE));
-  }, [jumpToTime, segments]);
+  const remotePage = useTurnPage(paged, currentPage);
+  const remoteJump = useTurnLocations(paged, jumpToTime ? [jumpToTime.time] : [], Boolean(jumpToTime?.noteId || jumpToTime?.screenshotId));
+  const remoteSegments = remotePage.data?.items;
+  const timeline = useTranscriptJump(jumpToTime, paged ? remoteSegments || [] : segments, currentPage,
+    SEGMENTS_PER_PAGE, setCurrentPage, { enabled: Boolean(paged), location: remoteJump.data?.[0] });
   const [searchTerm, setSearchTerm] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [showAudioDetails, setShowAudioDetails] = useState(false);
@@ -106,105 +109,105 @@ export default function TranscriptTextView({
     setEditingTurnAnchor(null);
   };
 
-  const totalPages = Math.max(1, Math.ceil(segments.length / SEGMENTS_PER_PAGE));
+  const segmentCount = paged?.index.segment_count ?? segments.length;
+  const totalPages = Math.max(1, Math.ceil(segmentCount / SEGMENTS_PER_PAGE));
+  useEffect(() => { setCurrentPage(page => Math.min(page, totalPages - 1)); }, [totalPages]);
+  useTurnPagePrefetch(paged, currentPage, totalPages, Boolean(remotePage.data) && !remotePage.loading,
+    !searchTerm.trim());
 
   // Color map for speakers
   const speakerColorMap = useMemo(() => {
     const map: Record<string, string> = {};
     let colorIndex = 0;
-    segments.forEach((seg) => {
-      const spk = seg.speaker_label || 'unknown';
+    const labels = paged?.index.speaker_labels || segments.map(seg => seg.speaker_label || 'unknown');
+    labels.forEach((spk) => {
       if (!map[spk]) {
         map[spk] = SPEAKER_COLORS[colorIndex % SPEAKER_COLORS.length];
         colorIndex++;
       }
     });
     return map;
-  }, [segments]);
+  }, [segments, paged?.index.speaker_labels]);
 
   // Check if any segment has audio analysis data
   const hasAudioData = useMemo(
-    () => segments.some((s) => s.energy || s.speech_rate_wpm || s.pause_before || s.overlap),
-    [segments],
+    () => paged?.index.has_audio_data ?? segments.some((s) => s.energy || s.speech_rate_wpm || s.pause_before || s.overlap),
+    [segments, paged?.index.has_audio_data],
   );
 
-  // Search matches across ALL segments (not just visible page)
-  const matches = useMemo(() => {
-    if (!searchTerm.trim()) return [];
-    const query = searchTerm.toLowerCase();
-    const list: Array<{ segmentIndex: number; segmentId: number }> = [];
-    segments.forEach((seg, idx) => {
-      let pos = seg.text.toLowerCase().indexOf(query);
-      while (pos !== -1) {
-        list.push({ segmentIndex: idx, segmentId: seg.id });
-        pos = seg.text.toLowerCase().indexOf(query, pos + 1);
-      }
-    });
-    return list;
-  }, [searchTerm, segments]);
+  const currentMark = useRef<HTMLElement>(null);
+  const [searchRequest, setSearchRequest] = useState(0);
+  const remoteSearch = useTurnSearch(paged, searchTerm);
+  const searchSegments = paged ? EMPTY_SEARCH_TURNS : segments;
+  const search = useMemo(
+    () => paged
+      ? searchFromEnds(remoteSearch.data?.ends || [], remoteSearch.data?.total || 0, searchTerm)
+      : searchPages(searchSegments, searchTerm, SEGMENTS_PER_PAGE),
+    [searchTerm, searchSegments, Boolean(paged), remoteSearch.data],
+  );
 
   const jumpToMatch = (matchIdx: number) => {
-    if (matches.length === 0) return;
-    const safeIdx = ((matchIdx % matches.length) + matches.length) % matches.length;
-    setCurrentMatchIndex(safeIdx);
-    // Jump to the page containing this match
-    const segIdx = matches[safeIdx].segmentIndex;
-    setCurrentPage(Math.floor(segIdx / SEGMENTS_PER_PAGE));
+    if (!search.total) return;
+    const index = ((matchIdx % search.total) + search.total) % search.total;
+    const page = search.pageFor(index);
+    if (page < 0) return;
+    setCurrentMatchIndex(index);
+    setCurrentPage(page);
+    setSearchRequest(value => value + 1);
   };
+
+  useEffect(() => {
+    if (searchRequest) currentMark.current?.scrollIntoView({ block: 'center' });
+  }, [searchRequest, remotePage.data]);
+
+  useEffect(() => {
+    if (!searchTerm.trim()) return;
+    setCurrentMatchIndex(0);
+    if (search.total) {
+      const page = search.pageFor(0);
+      if (page >= 0) { setCurrentPage(page); setSearchRequest(value => value + 1); }
+    }
+  }, [searchTerm, search]);
 
   // Paginated segments
   const pageSegments = useMemo(() => {
     const start = currentPage * SEGMENTS_PER_PAGE;
-    return segments.slice(start, start + SEGMENTS_PER_PAGE);
-  }, [segments, currentPage]);
+    return paged ? remoteSegments || [] : segments.slice(start, start + SEGMENTS_PER_PAGE);
+  }, [segments, currentPage, Boolean(paged), remoteSegments]);
 
-  const screenshotPlacement = useMemo(() => {
-    const anchored = new Map<number, RecordingScreenshot[]>();
-    const standalone: RecordingScreenshot[] = [];
-    const ordered = [...screenshots].sort((a, b) => (
-      a.timestamp - b.timestamp || a.sequence - b.sequence || a.screenshot_id.localeCompare(b.screenshot_id)
-    ));
+  const offsets = useMemo(
+    () => search.offsetsFor(currentPage, pageSegments),
+    [search, currentPage, pageSegments],
+  );
 
-    ordered.forEach((shot) => {
-      const candidates = segments
-        .filter((segment) => segment.start <= shot.timestamp && shot.timestamp <= segment.end)
-        .sort((a, b) => b.start - a.start || a.end - b.end || a.id - b.id);
-      const anchor = candidates[0];
-      if (!anchor) {
-        standalone.push(shot);
-        return;
-      }
-      const current = anchored.get(anchor.id) || [];
-      current.push(shot);
-      anchored.set(anchor.id, current);
+  const hasMarkers = screenshots.length > 0 || notes.length > 0;
+  const markerTimes = useMemo(() => [...screenshots.map(s => s.timestamp), ...notes.map(n => n.timestamp)], [screenshots, notes]);
+  const remoteMarkers = useTurnLocations(paged, markerTimes, true);
+  const remotePlacement = <T,>(items: T[], offset: number) => {
+    const anchored = new Map<number, T[]>();
+    const standalone: T[] = [];
+    items.forEach((item, index) => {
+      const location = remoteMarkers.data?.[offset + index];
+      if (!location || location.page !== currentPage) return;
+      if (location.anchored && location.segment_id !== null) {
+        const previous = anchored.get(location.segment_id) || [];
+        anchored.set(location.segment_id, [...previous, item]);
+      } else standalone.push(item);
     });
-
     return { anchored, standalone };
-  }, [screenshots, segments]);
-
-  const notePlacement = useMemo(() => {
-    const anchored = new Map<number, RecordingNote[]>();
-    const standalone: RecordingNote[] = [];
-    const ordered = [...notes].sort((a, b) => (
-      a.timestamp - b.timestamp || a.sequence - b.sequence || a.note_id.localeCompare(b.note_id)
-    ));
-
-    ordered.forEach((note) => {
-      const candidates = segments
-        .filter((segment) => segment.start <= note.timestamp && note.timestamp <= segment.end)
-        .sort((a, b) => b.start - a.start || a.end - b.end || a.id - b.id);
-      const anchor = candidates[0];
-      if (!anchor) {
-        standalone.push(note);
-        return;
-      }
-      const current = anchored.get(anchor.id) || [];
-      current.push(note);
-      anchored.set(anchor.id, current);
-    });
-
-    return { anchored, standalone };
-  }, [notes, segments]);
+  };
+  const orderedSegments = useMemo(
+    () => hasMarkers && !paged ? orderedForMarkers(segments) : [],
+    [segments, hasMarkers, Boolean(paged)],
+  );
+  const screenshotPlacement = useMemo(
+    () => paged ? remotePlacement(screenshots, 0) : placeMarkers(orderedSegments, screenshots, shot => shot.screenshot_id),
+    [orderedSegments, screenshots, Boolean(paged), remoteMarkers.data, currentPage],
+  );
+  const notePlacement = useMemo(
+    () => paged ? remotePlacement(notes, screenshots.length) : placeMarkers(orderedSegments, notes, note => note.note_id),
+    [orderedSegments, notes, screenshots.length, Boolean(paged), remoteMarkers.data, currentPage],
+  );
 
   const timelineItems = useMemo(() => {
     const pageStartIndex = currentPage * SEGMENTS_PER_PAGE;
@@ -215,7 +218,7 @@ export default function TranscriptTextView({
     const upperBound = nextPageStart ?? Number.POSITIVE_INFINITY;
 
     const screenshotItems = screenshotPlacement.standalone
-      .filter((shot) => shot.timestamp >= lowerBound && shot.timestamp < upperBound)
+      .filter((shot) => paged || (shot.timestamp >= lowerBound && shot.timestamp < upperBound))
       .map((shot) => ({
         kind: 'screenshot' as const,
         timestamp: shot.timestamp,
@@ -223,7 +226,7 @@ export default function TranscriptTextView({
         screenshot: shot,
       }));
     const noteItems = notePlacement.standalone
-      .filter((note) => note.timestamp >= lowerBound && note.timestamp < upperBound)
+      .filter((note) => paged || (note.timestamp >= lowerBound && note.timestamp < upperBound))
       .map((note) => ({
         kind: 'note' as const,
         timestamp: note.timestamp,
@@ -242,7 +245,7 @@ export default function TranscriptTextView({
       || kindOrder[a.kind] - kindOrder[b.kind]
       || a.sequence - b.sequence
     ));
-  }, [currentPage, notePlacement.standalone, pageSegments, screenshotPlacement.standalone, segments]);
+  }, [currentPage, notePlacement.standalone, pageSegments, screenshotPlacement.standalone, segments, Boolean(paged)]);
 
   type TimelineEntry = (typeof timelineItems)[number] | { kind: 'utterance'; segments: TranscriptionSegment[] };
   const displayTimelineItems = useMemo<TimelineEntry[]>(() => {
@@ -430,22 +433,20 @@ export default function TranscriptTextView({
   /** Render text with search highlights */
   const renderHighlightedText = (text: string, segmentId: number) => {
     if (!searchTerm.trim()) return text;
-    const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+    const parts = splitSearchText(text, searchTerm);
     let matchCounter = 0;
 
     return (
       <>
         {parts.map((part, i) => {
-          if (part.toLowerCase() === searchTerm.toLowerCase()) {
-            const segMatches = matches.filter((m) => m.segmentId === segmentId);
-            const globalIdx = segMatches.length > matchCounter
-              ? matches.indexOf(segMatches[matchCounter])
-              : -1;
+          if (part.hit) {
+            const globalIdx = (offsets.get(segmentId) ?? -1) + matchCounter;
             const isCurrent = globalIdx === currentMatchIndex;
             matchCounter++;
             return (
               <mark
+                ref={isCurrent ? currentMark : undefined}
+                aria-current={isCurrent ? 'true' : undefined}
                 key={i}
                 className={`px-0.5 rounded transition-colors ${
                   isCurrent
@@ -453,11 +454,11 @@ export default function TranscriptTextView({
                     : 'bg-yellow-200 dark:bg-yellow-800/60 text-text-primary'
                 }`}
               >
-                {part}
+                {part.text}
               </mark>
             );
           }
-          return part;
+          return part.text;
         })}
       </>
     );
@@ -479,20 +480,14 @@ export default function TranscriptTextView({
         </Button>
 
         <div className="flex items-center gap-1">
-          {Array.from({ length: totalPages }, (_, i) => {
-            const showDots = totalPages > 7;
-            if (showDots) {
-              const show = i === 0 || i === totalPages - 1 || Math.abs(i - currentPage) <= 1;
-              const showEllipsisBefore = i === currentPage - 2 && currentPage > 3;
-              const showEllipsisAfter = i === currentPage + 2 && currentPage < totalPages - 4;
-              if (showEllipsisBefore || showEllipsisAfter) {
-                return <span key={i} className="text-xs text-text-muted px-1">…</span>;
-              }
-              if (!show) return null;
-            }
+          {(totalPages <= 7
+            ? Array.from({ length: totalPages }, (_, i) => i)
+            : [...new Set([0, Math.max(0, currentPage - 1), currentPage, Math.min(totalPages - 1, currentPage + 1), totalPages - 1])].sort((a,b) => a-b)
+          ).map((i, position, pages) => {
             return (
+              <span key={i} className="contents">
+                {position > 0 && i - pages[position - 1] > 1 && <span className="text-xs text-text-muted px-1">…</span>}
               <button
-                key={i}
                 onClick={() => setCurrentPage(i)}
                 className={`min-w-[28px] h-7 rounded-md text-xs font-medium transition-colors cursor-pointer border-none ${
                   i === currentPage
@@ -502,6 +497,7 @@ export default function TranscriptTextView({
               >
                 {i + 1}
               </button>
+              </span>
             );
           })}
         </div>
@@ -522,7 +518,7 @@ export default function TranscriptTextView({
   return (
     <div className="flex flex-col gap-4">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-bg-surface border border-border-subtle rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-bg-surface border border-border-subtle rounded-xl">
         <div className="relative w-full sm:w-80">
           <span className="absolute inset-y-0 left-3 flex items-center text-text-muted pointer-events-none">
             <Search className="w-4 h-4" />
@@ -530,16 +526,29 @@ export default function TranscriptTextView({
           <input
             type="text"
             value={searchTerm}
+            maxLength={paged ? 512 : undefined}
             onChange={(e) => {
               setSearchTerm(e.target.value);
               setCurrentMatchIndex(0);
             }}
-            placeholder="Cerca nel testo..."
+            data-transcript-search="true"
+            aria-label={lang === 'it' ? 'Cerca nel testo' : 'Find in transcript'}
+            placeholder={lang === 'it' ? 'Cerca nel testo…' : 'Find in transcript…'}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                jumpToMatch(currentMatchIndex + (event.shiftKey ? -1 : 1));
+              } else if (event.key === 'Escape' && searchTerm) {
+                event.stopPropagation();
+                setSearchTerm('');
+              }
+            }}
             className="w-full pl-9 pr-4 py-1.5 rounded-lg border border-border-subtle bg-bg-elevated text-sm text-text-primary outline-none transition-colors focus:border-border-focus"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted shrink-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
           <div role="group" data-transcript-mode-control="true" aria-label={lang === 'it' ? 'Vista trascrizione' : 'Transcript view'} className="flex rounded-lg border border-border-subtle p-0.5">
             <button type="button" aria-pressed={displayMode === 'conversation'}
               onClick={() => setDisplayMode('conversation')}
@@ -552,7 +561,7 @@ export default function TranscriptTextView({
               {lang === 'it' ? 'Dettagli' : 'Details'}
             </button>
           </div>
-          <span>{segments.length} segmenti</span>
+          <span>{segmentCount} segmenti</span>
 
           {displayMode === 'detailed' && hasAudioData && (
             <button
@@ -571,15 +580,15 @@ export default function TranscriptTextView({
 
           {searchTerm.trim() && (
             <div className="flex items-center gap-1 text-text-secondary">
-              <span>
-                {matches.length > 0
-                  ? `${currentMatchIndex + 1}/${matches.length}`
-                  : 'Nessun risultato'}
+              <span aria-live="polite">
+                {remoteSearch.loading ? (lang === 'it' ? 'Ricerca…' : 'Searching…') : search.total > 0
+                  ? `${currentMatchIndex + 1}/${search.total}`
+                  : (lang === 'it' ? 'Nessun risultato' : 'No matches')}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato precedente' : 'Previous match'} onClick={() => jumpToMatch(currentMatchIndex - 1)} disabled={search.total === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronUp className="w-4 h-4" />
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={matches.length === 0} className="h-7 w-7 p-0 flex items-center justify-center">
+              <Button size="sm" variant="ghost" aria-label={lang === 'it' ? 'Risultato successivo' : 'Next match'} onClick={() => jumpToMatch(currentMatchIndex + 1)} disabled={search.total === 0} className="h-7 w-7 p-0 flex items-center justify-center">
                 <ChevronDown className="w-4 h-4" />
               </Button>
             </div>
@@ -588,7 +597,14 @@ export default function TranscriptTextView({
       </div>
 
       {/* Readable conversation by default; original segment cards remain an explicit detailed view. */}
-      <div className={displayMode === 'conversation' ? 'flex flex-col gap-0.5' : 'flex flex-col gap-3'}>
+      {paged && remotePage.loading && <div role="status" className="p-3 text-xs text-text-secondary" data-turn-page-loading="true">{lang === 'it' ? 'Caricamento interventi…' : 'Loading turns…'}</div>}
+      {paged && (remotePage.error || remoteSearch.error || remoteMarkers.error || remoteJump.error) && (
+        <div role="alert" className="flex items-center gap-2 p-3 text-xs text-danger">
+          {lang === 'it' ? 'Dati della trascrizione non disponibili. Ricarica e riprova.' : 'Transcript data unavailable. Refresh and retry.'}
+          <Button size="sm" onClick={() => { void onRefreshTranscript?.(); remotePage.retry(); remoteSearch.retry(); remoteMarkers.retry(); remoteJump.retry(); }}>{lang === 'it' ? 'Riprova' : 'Retry'}</Button>
+        </div>
+      )}
+      <div ref={timeline} className={displayMode === 'conversation' ? 'flex flex-col gap-0.5' : 'flex flex-col gap-3'}>
         {displayTimelineItems.map((item) => {
           if (item.kind === 'note') {
             return renderNoteMarker(item.note);
@@ -633,7 +649,7 @@ export default function TranscriptTextView({
                   </div>
                   <p className="text-sm leading-6 text-text-primary select-text">
                     {item.segments.map((segment, index) => (
-                      <span key={segment.id} data-transcript-segment-id={segment.id}>
+                      <span key={segment.id} data-transcript-segment-id={segment.id} tabIndex={-1}>
                         {index > 0 ? ' ' : ''}{renderHighlightedText(segment.text, segment.id)}
                       </span>
                     ))}
@@ -661,7 +677,7 @@ export default function TranscriptTextView({
 
           return (
             <div
-              key={seg.id}
+              key={seg.id} data-transcript-segment-id={seg.id} tabIndex={-1}
               className={`p-3 rounded-xl border border-border-subtle/70 transition-all duration-200 flex flex-col gap-1.5 ${colorClass} ${
                 isPlaying ? 'ring-2 ring-accent bg-accent/5' : 'bg-bg-surface/30'
               }`}

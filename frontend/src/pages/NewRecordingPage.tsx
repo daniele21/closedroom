@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bug,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ApiClient, CaptureWindow, Recording } from '../api/apiClient';
-import { NEW_RECORDING_PROJECT_STORAGE_KEY } from '../api/config';
+import { useProjectSummaries } from '../features/projects/projectQueries';
 import { useTranslation } from '../i18n/i18n';
 import { useToast } from '../context/ToastContext';
 import { capturePermissionFailureMessage, getNativeCaptureUnavailableMessage } from '../utils/capturePermissionMessages';
@@ -27,14 +27,16 @@ import { Select } from '../components/ui/Select';
 interface NewRecordingPageProps {
   navigateTo: (page: string, detail?: string | null) => void;
   autoStartToken?: string;
+  initialProject: string;
+  onCancel: () => void;
 }
 
-export default function NewRecordingPage({ navigateTo, autoStartToken }: NewRecordingPageProps) {
+export default function NewRecordingPage({ navigateTo, autoStartToken, initialProject, onCancel }: NewRecordingPageProps) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
   const [title, setTitle] = useState('');
-  const [projectName, setProjectName] = useState('');
+  const [projectName, setProjectName] = useState(initialProject);
   const [sourceMode, setSourceMode] = useState<'both' | 'mic_only' | 'pc_only'>('both');
   const [recordingsDir, setRecordingsDir] = useState('');
   const [storageConfigured, setStorageConfigured] = useState(false);
@@ -42,7 +44,6 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const autoStartClaimedRef = useRef<string | null>(null);
-  const [projectsList, setProjectsList] = useState<string[]>([]);
   const [permissionLoading, setPermissionLoading] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [showAudioRecovery, setShowAudioRecovery] = useState(false);
@@ -77,19 +78,17 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
   const selectedVisualWindow = captureWindows.find((window) => String(window.id) === visualWindowId);
   const recordingFlowLocked = recorder.isRecording || recorder.isPreparingRecording;
 
+  // Suggestions are optional. The user can type any project name directly.
+  // The disabled/hidden form does not need to pin or refresh its suggestions.
+  const { data: projectSummaries } = useProjectSummaries(!recordingFlowLocked);
+  const projectsList = useMemo(() => (projectSummaries ?? [])
+    .filter(project => !project.is_unassigned).map(project => project.name), [projectSummaries]);
+
   const captureModeOptions = [
     { value: 'both', label: t('recording.captureModeBoth') },
     { value: 'mic_only', label: t('recording.captureModeMicOnly') },
     { value: 'pc_only', label: t('recording.captureModeComputerOnly') },
   ] as const;
-
-  useEffect(() => {
-    const projectFromWorkspace = sessionStorage.getItem(NEW_RECORDING_PROJECT_STORAGE_KEY);
-    if (projectFromWorkspace) {
-      setProjectName(projectFromWorkspace);
-      sessionStorage.removeItem(NEW_RECORDING_PROJECT_STORAGE_KEY);
-    }
-  }, []);
 
   // Storage readiness is required to start recording; the optional project
   // suggestions must never delay it. Keep these requests independent.
@@ -109,18 +108,6 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
     });
     return () => { cancelled = true; };
   }, [settingsRetry]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void ApiClient.listProjects().then((projects) => {
-      if (!cancelled) {
-        setProjectsList((projects.items || []).filter((project) => !project.is_unassigned).map((project) => project.name));
-      }
-    }).catch(() => {
-      // Suggestions are optional. The user can type any project name directly.
-    });
-    return () => { cancelled = true; };
-  }, []);
 
   const handleAuthorizeCapture = async () => {
     setPermissionLoading(true);
@@ -218,10 +205,10 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
         tone: 'ready',
         title: lang === 'it' ? 'Pronto per registrare' : 'Ready to record',
         detail: sourceMode === 'both'
-          ? (lang === 'it' ? 'Microfono e audio del computer sono pronti.' : 'Microphone and computer audio are ready.')
+          ? (lang === 'it' ? 'Microfono e audio del computer' : 'Microphone and computer audio')
           : sourceMode === 'mic_only'
-            ? (lang === 'it' ? 'Il microfono è pronto.' : 'Microphone is ready.')
-            : (lang === 'it' ? 'L’audio del computer è pronto.' : 'Computer audio is ready.'),
+            ? (lang === 'it' ? 'Solo microfono' : 'Microphone only')
+            : (lang === 'it' ? 'Solo audio del computer' : 'Computer audio only'),
       };
     }
     if (!settingsLoaded) {
@@ -310,18 +297,26 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-      <header className="border-b border-border-subtle pb-4">
-        <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-accent">{t('header.newMeeting')}</span>
-        <h2 className="mt-1 text-2xl font-bold tracking-tight text-text-primary">{t('recording.title')}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-text-secondary">
-          {lang === 'it'
-            ? 'Titolo e progetto sono opzionali. ClosedRoom registra microfono e audio del computer automaticamente quando sono disponibili.'
-            : 'Title and project are optional. ClosedRoom records microphone and computer audio automatically when available.'}
-        </p>
+      <header className="flex items-start gap-3">
+        <span className="rounded-xl bg-accent-soft p-3 text-accent" aria-hidden="true">
+          <Mic className="h-5 w-5" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="break-words text-2xl font-bold tracking-tight text-text-primary">
+            {recorder.isRecording && title.trim() ? title : t('recording.title')}
+          </h2>
+          {recorder.isRecording ? (
+            projectName.trim() && <p className="mt-1 break-words text-sm text-text-secondary">{projectName}</p>
+          ) : (
+            <p className="mt-1 text-sm text-text-secondary">
+              {lang === 'it' ? 'Titolo e progetto sono facoltativi.' : 'Title and project are optional.'}
+            </p>
+          )}
+        </div>
       </header>
 
-      <Card className="flex flex-col gap-5 p-5 sm:p-6">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <Card className="flex flex-col gap-5 p-4 sm:p-6">
+        <div className={recorder.isRecording ? 'hidden' : 'grid grid-cols-1 gap-4 sm:grid-cols-2'}>
           <Input
             label={t('recording.formTitleLabel')}
             value={title}
@@ -351,7 +346,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
         <section
           className={`rounded-xl border px-4 py-4 ${
             statusSummary.tone === 'ready'
-              ? 'border-success/30 bg-success/10'
+              ? 'border-success/20 bg-success/5'
               : statusSummary.tone === 'recording'
                 ? 'border-danger/30 bg-danger/10'
                 : statusSummary.tone === 'working'
@@ -373,8 +368,8 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
                 <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
               )}
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-text-primary">{statusSummary.title}</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">{statusSummary.detail}</p>
+                <p className="text-base font-semibold text-text-primary">{statusSummary.title}</p>
+                <p className="mt-0.5 text-sm leading-relaxed text-text-secondary">{statusSummary.detail}</p>
                 {permissionError && <p className="mt-2 text-xs text-danger">{permissionError}</p>}
                 {recorder.fallbackNotice && <p className="mt-2 text-xs text-warning">{recorder.fallbackNotice}</p>}
               </div>
@@ -446,7 +441,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-text-muted">{t('recording.statusRecording')}</p>
               <p className="mt-1 font-mono text-4xl font-bold tabular-nums text-text-primary">{recorder.timer}</p>
             </div>
-            <div className="grid min-w-[240px] grid-cols-2 gap-2 text-xs">
+            <div className="grid min-w-0 grid-cols-2 gap-2 text-xs sm:min-w-[240px]">
               <div className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
                 <span className="block text-text-muted">{lang === 'it' ? 'Microfono' : 'Microphone'}</span>
                 <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelMic}</strong>
@@ -488,6 +483,11 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
                     ? (lang === 'it' ? 'Avvio registrazione…' : 'Starting recording…')
                     : t('recording.btnStart')}
               </Button>
+              {!recordingFlowLocked && !autoStartToken && (
+                <Button type="button" size="lg" variant="secondary" onClick={onCancel} className="min-h-12">
+                  {lang === 'it' ? 'Annulla' : 'Cancel'}
+                </Button>
+              )}
               {recorder.isWaitingForAi && (
                 <Button
                   type="button"
@@ -514,6 +514,14 @@ export default function NewRecordingPage({ navigateTo, autoStartToken }: NewReco
             </Button>
           )}
         </div>
+
+        {recorder.isRecording && (
+          <p className="text-sm text-text-secondary">
+            {lang === 'it'
+              ? 'Puoi nascondere la finestra mobile mentre registri. Per concludere, scegli «Termina e salva».'
+              : 'You can hide the floating window while recording. To finish, choose “Stop and Save”.'}
+          </p>
+        )}
 
         {nativeCaptureReady && !recordingFlowLocked && (
           <section className="rounded-xl border border-border-subtle bg-bg-surface/20">

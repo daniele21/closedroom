@@ -22,7 +22,7 @@ class FrontendVisualOnDemandContractTests(unittest.TestCase):
 
     def test_meeting_only_offers_analysis_when_screen_context_was_captured(self) -> None:
         self.assertIn("useMeetingAccessories", self.meeting)
-        self.assertIn("ApiClient.recordingVisualFrames(recordingId)", self.meeting_accessories)
+        self.assertIn("ApiClient.recordingVisualFrames(recordingId, controller.signal, true)", self.meeting_accessories)
         self.assertIn("const visualEvidenceCount = visualFrameCount + availableScreenshotCount", self.meeting)
         self.assertIn("visualData?.source_validity?.status === 'stale'", self.meeting)
         self.assertIn("visualResultAvailable && !visualSourcesStale", self.meeting)

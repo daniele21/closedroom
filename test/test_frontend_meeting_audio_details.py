@@ -13,7 +13,7 @@ BROWSER = (ROOT / "scripts/browser_saved_meeting_e2e.mjs").read_text(encoding="u
 
 class MeetingAudioDetailsContractTests(unittest.TestCase):
     def test_audio_metrics_use_existing_local_api_on_explicit_disclosure_only(self) -> None:
-        self.assertIn("ApiClient.recordingIntelligence(recordingId)", ACCESSORIES)
+        self.assertIn("ApiClient.recordingIntelligence(recordingId, controller.signal)", ACCESSORIES)
         self.assertIn("if (!recordingId || demoMode) return;", ACCESSORIES)
         self.assertIn("audioIntelligenceGenerationRef", ACCESSORIES)
         self.assertIn("audioIntelligenceGenerationRef.current += 1", ACCESSORIES)

@@ -25,7 +25,7 @@ class FrontendArchiveSearchContractTests(unittest.TestCase):
         self.assertIn("e.key.toLowerCase() === 'k'", self.dashboard)
         self.assertIn("setIsSearchOpen(true)", self.dashboard)
         self.assertIn("<MeetingSearchDialog", self.dashboard)
-        self.assertIn("onOpenMeeting={(id) => navigateTo('meeting', id)}", self.dashboard)
+        self.assertIn("onOpenMeeting={(id) => navigateTo('meeting', id, true)}", self.dashboard)
 
     def test_one_library_dialog_owns_full_search_and_archive(self) -> None:
         self.assertNotIn("<MeetingListDialog", self.dashboard)
@@ -34,8 +34,8 @@ class FrontendArchiveSearchContractTests(unittest.TestCase):
         self.assertIn("initialView={libraryView}", self.dashboard)
         self.assertIn("data-archived-meetings=\"true\"", self.dialog)
         self.assertIn("setShowArchived(true)", self.dialog)
-        self.assertIn("searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived)", self.dialog)
-        self.assertIn("searchMeetingArchive(query, page + 1, PAGE_SIZE, undefined, showArchived)", self.dialog)
+        self.assertIn("searchMeetingArchive(query, 1, PAGE_SIZE, controller.signal, showArchived, force)", self.dialog)
+        self.assertIn("searchMeetingArchive(query, page + 1, PAGE_SIZE, controller.signal, showArchived)", self.dialog)
         self.assertIn("if (archived) params.set('archived', 'true')", self.api)
 
     def test_full_meeting_page_and_quick_search_share_one_query_owner(self) -> None:
@@ -63,9 +63,13 @@ class FrontendArchiveSearchContractTests(unittest.TestCase):
     def test_search_is_server_side_bounded_and_paged(self) -> None:
         self.assertIn("const PAGE_SIZE = 25", self.dialog)
         self.assertIn("searchMeetingArchive(query, 1, PAGE_SIZE", self.dialog)
-        self.assertIn("searchMeetingArchive(query, page + 1, PAGE_SIZE, undefined, showArchived)", self.dialog)
+        self.assertIn("searchMeetingArchive(query, page + 1, PAGE_SIZE, controller.signal, showArchived)", self.dialog)
         self.assertIn("response.has_more", self.dialog)
         self.assertIn("Math.min(limit, 50)", self.api)
+        self.assertIn("/v1/meeting-summaries?", self.api)
+        self.assertIn("workspaceCache.read<MeetingArchiveSearchResponse>", self.api)
+        self.assertIn("peekMeetingArchive(query, 1, PAGE_SIZE, showArchived)", self.dialog)
+        self.assertIn("loadMoreController.current?.abort()", self.dialog)
         self.assertIn("q: query", self.api)
         self.assertIn("page: String(Math.max(1, page))", self.api)
 

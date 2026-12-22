@@ -1,3 +1,4 @@
+import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
 /**
  * DashboardPage.tsx
  * Main "Today" view — progressive disclosure layout.
@@ -23,7 +24,8 @@ import {
   Target,
 } from 'lucide-react';
 import { ApiClient, Meeting } from '../api/apiClient';
-import { getDemoMeetings } from '../features/demo/demoData';
+import { workspaceCache } from '../api/queryCache';
+import { useDemoData } from '../features/demo/useDemoData';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -39,6 +41,7 @@ import {
 } from '../components/workspace/MeetingWorkspace';
 import { EmptyStateHero } from '../components/ui/EmptyStateHero';
 import {
+  type InsightItem,
   TimeRangeState,
   extractActionItems,
   extractDecisions,
@@ -57,8 +60,15 @@ import { cn } from '../utils/cn';
 import { useToast } from '../context/ToastContext';
 import { recordingTranscriptionRoute } from '../utils/transcriptionRoute';
 
+const DASHBOARD_MEETINGS_KEY = 'meetings:summary:120';
+const loadDashboardMeetings = (signal: AbortSignal) => ApiClient.listMeetingSummaries(120, signal);
+
+// Keep only the selected dates in this window. A reload starts at Today.
+let lastDashboardRange: TimeRangeState = { mode: 'today' };
+
 interface DashboardPageProps {
-  navigateTo: (page: string, detail?: string | null) => void;
+  navigateTo: (page: string, detail?: string | null, fromSearch?: boolean) => void;
+  restoreSearch?: boolean;
   demoMode?: boolean;
   onActivateDemo?: () => void;
 }
@@ -72,44 +82,87 @@ function ViewAllLink({ onClick, label }: { onClick: () => void; label: string })
   );
 }
 
-function InsightPreviewCard({
-  text,
-  meta,
-  onClick,
-  variant = 'default',
+function DashboardInsights({
+  id, title, icon, items, empty, viewAll, onViewAll, onSource, tooltip,
 }: {
-  text: string;
-  meta?: string;
-  onClick?: () => void;
-  variant?: 'default' | 'warning';
+  id: 'open-actions' | 'decision-log' | 'risk-panel';
+  title: string;
+  icon: typeof ListChecks;
+  items: InsightItem[];
+  empty: string;
+  viewAll: string;
+  onViewAll: () => void;
+  onSource: (meetingId: string) => void;
+  tooltip?: string;
 }) {
+  const { lang, t } = useTranslation();
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <section
       className={cn(
-        'insight-card-compact w-full text-left',
-        variant === 'warning' && 'border-warning/20 bg-warning/5 hover:border-warning/40 hover:bg-warning/10',
+        'flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0',
+        id === 'open-actions' ? 'theme-tasks' : id === 'decision-log' ? 'theme-decisions' : 'theme-risks',
       )}
+      data-tour={id}
+      aria-label={title}
     >
-      <p className="line-clamp-2 text-sm leading-snug text-text-primary">{text}</p>
-      {meta && <p className="mt-1 truncate text-xs text-text-muted">{meta}</p>}
-    </button>
+      <SectionHeader icon={icon} title={title} tooltip={tooltip} />
+      {items.length === 0 ? (
+        <p className="text-xs text-text-muted">{empty}</p>
+      ) : (
+        <>
+          <ul className="space-y-2">
+            {items.slice(0, id === 'open-actions' ? 3 : 2).map((item) => {
+              const metadata = [
+                item.owner,
+                item.dueDate && `${t('workspace.dueDateLabel')} ${item.dueDate}`,
+                item.priority || item.severity,
+              ].filter(Boolean).join(' · ');
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="group w-full rounded-lg px-2 py-2 text-left hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+                    onClick={() => onSource(item.sourceId)}
+                  >
+                    <span className="line-clamp-2 break-words text-sm font-medium leading-snug text-text-primary">{item.text}</span>
+                    {metadata && <span className="mt-1 block break-words text-xs text-text-secondary">{metadata}</span>}
+                    <span className="mt-1 flex items-center text-xs text-accent group-hover:underline">
+                      <span className="sr-only">{lang === 'it' ? 'Apri riunione' : 'Open meeting'} </span>
+                      <span className="truncate">{item.sourceTitle}</span>
+                      <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="px-2">
+            <ViewAllLink onClick={onViewAll} label={viewAll} />
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
 export default function DashboardPage({
   navigateTo,
+  restoreSearch = false,
   demoMode = false,
   onActivateDemo,
 }: DashboardPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [timeRange, setTimeRange] = useState<TimeRangeState>({ mode: 'today' });
+  const [loading, setLoading] = useState(() => !demoMode && workspaceCache.peek(DASHBOARD_MEETINGS_KEY) === undefined);
+  const [meetings, setMeetings] = useState<Meeting[]>(() => demo ? demo.getDemoMeetings(lang) : workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY)?.items || []);
+  const refreshMeetings = useRef<() => Promise<void>>(async () => undefined);
+  const [timeRange, setTimeRange] = useState<TimeRangeState>(() => demoMode ? { mode: 'today' } : lastDashboardRange);
+  useEffect(() => {
+    if (!demoMode) lastDashboardRange = timeRange;
+  }, [demoMode, timeRange]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(restoreSearch);
   const [dropdownCoords, setDropdownCoords] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const periodMenuRef = useRef<HTMLDivElement>(null);
@@ -119,7 +172,9 @@ export default function DashboardPage({
 
   const [insightDialogOpen, setInsightDialogOpen] = useState(false);
   const [insightDialogTab, setInsightDialogTab] = useState<InsightTab>('actions');
-  const [libraryView, setLibraryView] = useState<'active' | 'archived'>('active');
+  const [libraryView, setLibraryView] = useState<'active' | 'archived' | undefined>(
+    restoreSearch ? undefined : 'active',
+  );
   const openLibrary = () => {
     setLibraryView('active');
     setIsSearchOpen(true);
@@ -181,21 +236,62 @@ export default function DashboardPage({
     window.requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
-  const load = async () => {
-    try {
-      setLoading(true);
-      if (demoMode) { setMeetings(getDemoMeetings(lang)); return; }
-      const data = await ApiClient.listMeetings(120);
-      setMeetings(data.items || []);
-    } catch (error) {
-      console.error('Failed to load meetings:', error);
-      setMeetings(demoMode ? getDemoMeetings(lang) : []);
-    } finally {
+  useEffect(() => {
+    if (demo) {
+      setMeetings(demo.getDemoMeetings(lang));
       setLoading(false);
+      return;
     }
-  };
-
-  useEffect(() => { load(); }, [demoMode, lang]);
+    let mounted = true;
+    let generation = 0;
+    let controller: AbortController | null = null;
+    const load = async (force = false) => {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      const current = ++generation;
+      const cached = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+      setLoading(!cached && !force);
+      if (cached) setMeetings(cached.items || []);
+      else if (!force) setMeetings([]);
+      try {
+        const data = await workspaceCache.read(DASHBOARD_MEETINGS_KEY, loadDashboardMeetings, { signal: request.signal, force });
+        if (mounted && generation === current) setMeetings(data.items || []);
+      } catch (error) {
+        if (!request.signal.aborted && mounted && generation === current) {
+          console.error('Failed to load meetings:', error);
+          const previous = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+          setMeetings(previous?.items || []);
+        }
+      } finally {
+        if (mounted && generation === current) setLoading(false);
+      }
+    };
+    refreshMeetings.current = () => load(true);
+    const unsubscribe = workspaceCache.subscribe(DASHBOARD_MEETINGS_KEY, event => {
+      if (!mounted) return;
+      if (event === 'invalidated') {
+        void load();
+        return;
+      }
+      if (event === 'removed') {
+        ++generation;
+        controller?.abort();
+        setMeetings([]);
+        setLoading(false);
+        return;
+      }
+      const current = workspaceCache.peek<{ items: Meeting[] }>(DASHBOARD_MEETINGS_KEY);
+      if (mounted && current) setMeetings(current.items || []);
+    });
+    void load();
+    return () => {
+      mounted = false;
+      controller?.abort();
+      unsubscribe();
+      refreshMeetings.current = async () => undefined;
+    };
+  }, [demo, lang]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -258,13 +354,13 @@ export default function DashboardPage({
       await ApiClient.updateRecording(meeting.recording.id, { title });
       showToast(t('transcription.titleSaveSuccess') || 'Title updated successfully', 'success');
 
-      const data = await ApiClient.listMeetings(120);
-      setMeetings(data.items || []);
     } catch (err: any) {
       showToast(t('transcription.titleSaveError', { error: err.message }) || 'Error updating title', 'error');
-      load();
+      await refreshMeetings.current();
     }
   };
+
+  const { remember } = useMeetingListReturn('today', periodMeetings.slice(0, 3).map(entry => entry.id), !loading, demoMode);
 
   if (loading) {
     return (
@@ -285,27 +381,51 @@ export default function DashboardPage({
   const activeOption = rangeOptions.find((opt) => opt.mode === timeRange.mode);
   const activeLabel = activeOption ? activeOption.label : '';
 
+  const searchDialog = (
+    <MeetingSearchDialog
+      open={isSearchOpen}
+      onOpenChange={setIsSearchOpen}
+      onOpenMeeting={(id) => navigateTo('meeting', id, true)}
+      lang={lang}
+      initialView={libraryView}
+      demoMeetings={demoMode ? meetings : undefined}
+    />
+  );
+
+  // The first-run and empty-period surfaces expose the same actions.
+  const creationActions = (hero: boolean) => (
+    <>
+      <Button size={hero ? 'lg' : 'md'} disabled={demoMode} onClick={() => navigateTo('recording')}>
+        {hero && <Mic className="h-5 w-5" aria-hidden="true" />}
+        {t('dashboard.btnRecord')}
+      </Button>
+      <Button size={hero ? 'lg' : 'md'} variant="secondary" disabled={demoMode}
+        onClick={() => navigateTo('transcription', 'import-audio')}>
+        {hero && <FileAudio className="h-5 w-5" aria-hidden="true" />}
+        {t('dashboard.btnImport')}
+      </Button>
+    </>
+  );
+
   if (!hasAnyData && !demoMode) {
     return (
-      <EmptyStateHero
-        icon={Mic}
-        title={t('demo.emptyTitle')}
-        description={t('demo.emptyDesc')}
-        primaryAction={
-          <Button size="lg" onClick={() => navigateTo('recording')}>
-            <Mic className="h-5 w-5" aria-hidden="true" />
-            {t('demo.emptyCta')}
-          </Button>
-        }
-        secondaryAction={
-          onActivateDemo ? (
-            <Button size="lg" variant="secondary" onClick={onActivateDemo}>
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
-              {t('demo.emptyCtaDemo')}
-            </Button>
-          ) : undefined
-        }
-      />
+      <>
+        <EmptyStateHero
+          icon={Mic}
+          title={t('demo.emptyTitle')}
+          description={t('demo.emptyDesc')}
+          primaryAction={creationActions(true)}
+          secondaryAction={
+            onActivateDemo ? (
+              <Button size="lg" variant="secondary" onClick={onActivateDemo}>
+                <Sparkles className="h-5 w-5" aria-hidden="true" />
+                {t('demo.emptyCtaDemo')}
+              </Button>
+            ) : undefined
+          }
+        />
+        {searchDialog}
+      </>
     );
   }
 
@@ -330,7 +450,7 @@ export default function DashboardPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase text-accent">{rangeLabel}</span>
+              <h1 className="text-xs font-semibold uppercase text-accent">{rangeLabel}</h1>
               <Badge variant="success">{t('dashboard.localBadge')}</Badge>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -417,35 +537,28 @@ export default function DashboardPage({
                 </button>
               </Tooltip>
 
-              <Tooltip content={lang === 'it' ? 'Dettagli tecnici' : 'Technical status'}>
-                <button
-                  type="button"
-                  onClick={() => setTechDetailsOpen(true)}
-                  aria-label={lang === 'it' ? 'Apri dettagli tecnici' : 'Open technical status'}
-                  className="pressable rounded-xl border border-transparent p-2 text-text-muted transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                >
-                  <Info className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </Tooltip>
+
             </div>
           </div>
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
+      <div className={cn(
+        'grid min-w-0 grid-cols-1 items-start gap-5',
+        periodMeetings.length > 0 && 'xl:grid-cols-[minmax(0,2fr)_minmax(19rem,1fr)]',
+      )}>
         <div className="flex min-w-0 flex-col gap-4">
           <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-audio" data-tour="today-meetings">
             <div className="flex items-center justify-between gap-3">
               <SectionHeader
                 icon={FileAudio}
-                title={t('dashboard.meetingsTitle')}
-                description={t('dashboard.meetingsDesc')}
+                title={`${t('dashboard.meetingsTitle')} · ${periodMeetings.length}`}
                 tooltip={t('dashboard.meetingsTooltip')}
               />
               {periodMeetings.length > 3 && (
                 <ViewAllLink
                   onClick={openLibrary}
-                  label={`${t('demo.viewAllMeetings').replace('→', '')}(${periodMeetings.length}) →`}
+                  label={t('demo.viewAllMeetings')}
                 />
               )}
             </div>
@@ -458,8 +571,7 @@ export default function DashboardPage({
                 className="mx-auto w-full max-w-md py-6"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button onClick={() => navigateTo('recording')} disabled={demoMode}>{t('dashboard.btnRecord')}</Button>
-                    <Button variant="secondary" onClick={() => navigateTo('transcription')} disabled={demoMode}>{t('dashboard.btnImport')}</Button>
+                    {creationActions(false)}
                   </div>
                 }
               />
@@ -470,7 +582,7 @@ export default function DashboardPage({
                     key={meeting.id}
                     meeting={meeting}
                     lang={lang}
-                    onOpen={() => navigateTo('meeting', meeting.id)}
+                    onOpen={() => { remember(meeting.id); navigateTo('meeting', meeting.id); }}
                     onTranscribe={() => navigateTo('transcription', recordingTranscriptionRoute(meeting.recording.id))}
                     isEditing={editingRecordingId === meeting.recording.id}
                     editTitleValue={editTitleValue}
@@ -481,125 +593,67 @@ export default function DashboardPage({
                     demoMode={demoMode}
                   />
                 ))}
-                {periodMeetings.length > 3 && (
-                  <button
-                    type="button"
-                    onClick={openLibrary}
-                    className="rounded-xl border border-dashed border-border-subtle py-3 text-center text-xs font-semibold text-text-muted transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                  >
-                    {lang === 'it'
-                      ? `+ ${periodMeetings.length - 3} altri meeting`
-                      : `+ ${periodMeetings.length - 3} more meetings`}
-                  </button>
-                )}
               </div>
             )}
           </section>
+          {digestItems.length > 0 && (
+            <details data-today-digest="true" className="rounded-xl border border-border-subtle bg-bg-surface/40">
+              <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus">
+                {t('dashboard.digestTitle')} ({digestItems.length})
+              </summary>
+              <div className="px-3 pb-3">
+                <DigestPanel items={digestItems.slice(0, 2)} title={t('dashboard.digestTitle')} />
+              </div>
+            </details>
+          )}
         </div>
-
-        {digestItems.length > 0 && (
-          <details data-today-digest="true" className="rounded-xl border border-border-subtle bg-bg-surface/40">
-            <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus">
-              {t('dashboard.digestTitle')} ({digestItems.length})
-            </summary>
-            <div className="px-3 pb-3">
-              <DigestPanel items={digestItems.slice(0, 2)} title={t('dashboard.digestTitle')} />
-            </div>
-          </details>
+        {periodMeetings.length > 0 && (
+          <div className="min-w-0 divide-y divide-border-subtle rounded-2xl border border-border-subtle bg-bg-surface p-4">
+            <DashboardInsights
+              id="open-actions"
+              icon={ListChecks}
+              title={t('dashboard.statOpenActions')}
+              tooltip={t('dashboard.openActionsTooltip')}
+              items={actionItems}
+              empty={t('workspace.emptyActionsTitle')}
+              viewAll={t('demo.viewAllActions')}
+              onViewAll={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+            <DashboardInsights
+              id="decision-log"
+              icon={Target}
+              title={t('dashboard.decisionsTitle')}
+              tooltip={t('dashboard.decisionsTooltip')}
+              items={decisions}
+              empty={t('workspace.emptyDecisionsTitle')}
+              viewAll={t('demo.viewAllDecisions')}
+              onViewAll={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+            <DashboardInsights
+              id="risk-panel"
+              icon={ShieldAlert}
+              title={t('dashboard.risksTitle')}
+              tooltip={t('dashboard.risksDesc')}
+              items={risks}
+              empty={t('workspace.emptyRisksTitle')}
+              viewAll={t('demo.viewAllRisks')}
+              onViewAll={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
+              onSource={(id) => navigateTo('meeting', id)}
+            />
+          </div>
         )}
-      </section>
+      </div>
 
-      {(periodMeetings.length > 0 || actionItems.length > 0 || decisions.length > 0 || risks.length > 0) && (
-        <section className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-          <section
-            className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-tasks"
-            data-tour="open-actions"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader
-                icon={ListChecks}
-                title={t('dashboard.statOpenActions')}
-                description={t('dashboard.openActionsDesc')}
-                tooltip={t('dashboard.openActionsTooltip')}
-              />
-              {actionItems.length > 3 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllActions')}
-                />
-              )}
-            </div>
-
-            {actionItems.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyActionsTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {actionItems.slice(0, 3).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={[item.owner, item.dueDate ? `${t('workspace.dueDateLabel')} ${item.dueDate}` : '', item.priority, item.sourceTitle].filter(Boolean).join(' · ')}
-                    onClick={() => { setInsightDialogTab('actions'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-decisions" data-tour="decision-log">
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader icon={Target} title={t('dashboard.decisionsTitle')} description={t('dashboard.decisionsDesc')} />
-              {decisions.length > 2 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllDecisions')}
-                />
-              )}
-            </div>
-            {decisions.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyDecisionsTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {decisions.slice(0, 2).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={item.sourceTitle}
-                    onClick={() => { setInsightDialogTab('decisions'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-risks" data-tour="risk-panel">
-            <div className="flex items-center justify-between gap-3">
-              <SectionHeader icon={ShieldAlert} title={t('dashboard.risksTitle')} description={t('dashboard.risksDesc')} />
-              {risks.length > 2 && (
-                <ViewAllLink
-                  onClick={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
-                  label={t('demo.viewAllRisks')}
-                />
-              )}
-            </div>
-            {risks.length === 0 ? (
-              <p className="text-xs text-text-muted py-3">{t('workspace.emptyRisksTitle')}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {risks.slice(0, 2).map((item) => (
-                  <InsightPreviewCard
-                    key={item.id}
-                    text={item.text}
-                    meta={item.sourceTitle}
-                    variant="warning"
-                    onClick={() => { setInsightDialogTab('risks'); setInsightDialogOpen(true); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        </section>
-      )}
+      <button
+        type="button"
+        onClick={() => setTechDetailsOpen(true)}
+        className="flex items-center gap-1.5 self-start rounded-lg px-2 py-2 text-xs text-text-muted hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus"
+      >
+        <Info className="h-4 w-4" aria-hidden="true" />
+        {lang === 'it' ? 'Dettagli tecnici' : 'Technical status'}
+      </button>
 
       <InsightDetailDialog
         dataTour="insight-detail-dialog-content"
@@ -637,14 +691,7 @@ export default function DashboardPage({
         </DialogContent>
       </Dialog>
 
-      <MeetingSearchDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        onOpenMeeting={(id) => navigateTo('meeting', id)}
-        lang={lang}
-        initialView={libraryView}
-        demoMeetings={demoMode ? meetings : undefined}
-      />
+      {searchDialog}
     </div>
   );
 }

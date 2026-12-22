@@ -1,6 +1,6 @@
 import { FolderKanban, Search } from 'lucide-react';
 import { MeetingArchiveExplorer } from '../components/workspace/MeetingSearchDialog';
-import { getDemoMeetings } from '../features/demo/demoData';
+import { useDemoData } from '../features/demo/useDemoData';
 import { useTranslation } from '../i18n/i18n';
 
 interface MeetingsPageProps {
@@ -10,6 +10,7 @@ interface MeetingsPageProps {
 
 /** Full meeting library: same local paged search used by Cmd+K, not a second archive owner. */
 export default function MeetingsPage({ navigateTo, demoMode = false }: MeetingsPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5" data-meetings-page="true">
@@ -50,7 +51,7 @@ export default function MeetingsPage({ navigateTo, demoMode = false }: MeetingsP
           open
           lang={lang}
           onOpenMeeting={(id) => navigateTo('meeting', id)}
-          demoMeetings={demoMode ? getDemoMeetings(lang) : undefined}
+          demoMeetings={demo?.getDemoMeetings(lang)}
         />
       </section>
     </div>

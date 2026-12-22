@@ -346,7 +346,7 @@ async def append_visual_frame(
 
 
 @router.get("/v1/recordings/{recording_id}/visual-frames")
-def list_visual_frames(recording_id: str, request: Request):
+def list_visual_frames(recording_id: str, request: Request, count_only: bool = False):
     try:
         frames = get_services(request.app).recordings.list_visual_frames(recording_id)
         return {
@@ -356,7 +356,7 @@ def list_visual_frames(recording_id: str, request: Request):
                     "timestamp": float(frame["timestamp"]),
                     "url": f"/v1/recordings/{recording_id}/visual-frames/{int(frame['sequence'])}",
                 }
-                for frame in frames
+                for frame in ([] if count_only else frames)
             ],
             "total": len(frames),
         }

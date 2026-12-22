@@ -1,3 +1,6 @@
+import { useMeetingPlayback } from '../hooks/useMeetingPlayback';
+import { useTurnContexts, type PagedTranscript } from '../components/transcription/useTurnQueries';
+import type { TranscriptJump } from '../components/transcription/useTranscriptJump';
 import { ACTIVE_JOB_STATUSES } from '../utils/jobs';
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useState, useRef } from 'react';
 import {
@@ -20,7 +23,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { ApiClient, AnalysisRun, Meeting, RecordingNote, RecordingScreenshot, TranscriptionSegment } from '../api/apiClient';
+import { ApiClient, AnalysisRun, Meeting, RecordingNote, RecordingScreenshot, TranscriptionSegment, Transcription } from '../api/apiClient';
 import { useToast } from '../context/ToastContext';
 import { createVisualIntelligenceJob, cancelVisualIntelligenceJob } from '../api/visualJobs';
 import type { VisualIntelligenceResponseV2, VisualManualScreenshotGroup } from '../api/visualIntelligence';
@@ -32,7 +35,7 @@ import { AdvancedDetailsAccordion } from '../components/workspace/MeetingWorkspa
 import { renderMarkdown } from '../utils/markdown';
 import { formatBytes, formatProjectDate, getDurationSeconds } from '../utils/formatters';
 import { useTranslation } from '../i18n/i18n';
-import { getDemoMeetings } from '../features/demo/demoData';
+import { useDemoData } from '../features/demo/useDemoData';
 import { AnalysisSetupModal, AnalysisSetupSelection } from '../components/ui/AnalysisSetupModal';
 import { ProjectPromptModal } from '../components/ui/ProjectPromptModal';
 import { Sheet, SheetContent, SheetHeader, SheetBody } from '../components/ui/Sheet';
@@ -54,6 +57,9 @@ import { CommunityOneReviewPanel } from '../components/meeting/CommunityOneRevie
 import { DiarizationBenchmarkPanel } from '../components/meeting/DiarizationBenchmarkPanel';
 import TranscriptTextView from '../components/transcription/TranscriptTextView';
 import { useMeetingAccessories } from '../hooks/useMeetingAccessories';
+import { useSectionDemand } from '../hooks/useSectionDemand';
+import { workspaceCache } from '../api/queryCache';
+import { PROJECT_SUMMARY_KEY, loadProjectSummaries } from '../features/projects/projectQueries';
 
 interface MeetingDetailPageProps {
   recordingId: string | null;
@@ -67,6 +73,10 @@ type MeetingTab = 'transcript' | 'analysis' | 'speakers';
 const activeJobStatuses = ACTIVE_JOB_STATUSES;
 const recoverablePreparationStatuses = new Set(['failed', 'interrupted']);
 const meetingTabs: MeetingTab[] = ['transcript', 'analysis', 'speakers'];
+
+// Single in-memory handoff to the next meeting mount. Never persist meeting IDs
+// or put the selected tab into a shareable route.
+let advancedReturn: { recordingId: string; tab: MeetingTab } | null = null;
 
 function runMarkdown(run: AnalysisRun): string {
   return run.result_markdown || run.result?.markdown || '';
@@ -150,15 +160,14 @@ function keyMomentContext(
   let nearby = available.filter((segment) => segment.end >= windowStart && segment.start <= windowEnd);
 
   if (!nearby.length) {
-    const nearest = [...available]
-      .sort((a, b) => {
-        const distanceA = Math.min(Math.abs(a.start - shot.timestamp), Math.abs(a.end - shot.timestamp));
-        const distanceB = Math.min(Math.abs(b.start - shot.timestamp), Math.abs(b.end - shot.timestamp));
-        return distanceA - distanceB;
-      })[0];
-    const nearestDistance = nearest
-      ? Math.min(Math.abs(nearest.start - shot.timestamp), Math.abs(nearest.end - shot.timestamp))
-      : Number.POSITIVE_INFINITY;
+    // A linear minimum preserves the original stable tie order without sorting
+    // the entire transcript for screenshots far away from any spoken turns.
+    let nearest: TranscriptionSegment | undefined;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const segment of available) {
+      const distance = Math.min(Math.abs(segment.start - shot.timestamp), Math.abs(segment.end - shot.timestamp));
+      if (distance < nearestDistance) { nearest = segment; nearestDistance = distance; }
+    }
     nearby = nearest && nearestDistance <= 90 ? [nearest] : [];
   }
 
@@ -189,12 +198,18 @@ function keyMomentContext(
   };
 }
 
+const EMPTY_TURNS: TranscriptionSegment[] = [];
+
 export default function MeetingDetailPage({ recordingId, navigateTo, onBack, backLabel, demoMode = false }: MeetingDetailPageProps) {
+  const demo = useDemoData(demoMode);
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
   const goBack = () => (onBack ? onBack() : navigateTo('home'));
 
-  const [meeting, setMeeting] = useState<Meeting | null>(null);
+  const meetingKey = recordingId && !demoMode ? `meeting:${recordingId}` : null;
+  const [meeting, setMeeting] = useState<Meeting | null>(() =>
+    meetingKey ? workspaceCache.peek<Meeting>(meetingKey) ?? null : null,
+  );
   const [editingTitle, setEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState('');
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -205,6 +220,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setEditingTitle(false);
     setProjectPickerOpen(false);
     setExistingProjects([]);
+    setSpeakerAdvancedOpen(false);
     setTurnCorrectionUndo(null);
   }, [recordingId]);
   const [includeScreenshots, setIncludeScreenshots] = useState(true);
@@ -216,21 +232,31 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [momentAskStatus, setMomentAskStatus] = useState<'idle' | 'submitting' | 'running' | 'completed' | 'error'>('idle');
   const [momentAnswer, setMomentAnswer] = useState('');
   const [momentAskError, setMomentAskError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!meeting);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [selectedAnalysisType, setSelectedAnalysisType] = useState('meeting_brief');
+  const [selectedAnalysisType, setSelectedAnalysisType] = useState(() =>
+    meeting?.latest_analysis?.meeting_brief ? 'meeting_brief'
+      : Object.keys(meeting?.latest_analysis || {})[0] || 'meeting_brief',
+  );
   const [error, setError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [analysisSetupOpen, setAnalysisSetupOpen] = useState(false);
   const [analysisPipelineTarget, setAnalysisPipelineTarget] = useState('meeting_default');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [audioIntelligenceOpen, setAudioIntelligenceOpen] = useState(false);
+  const [speakerAdvancedOpen, setSpeakerAdvancedOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [showAudioPlayer, setShowAudioPlayer] = useState(false);
-  const [activeTab, setActiveTab] = useState<MeetingTab>('transcript');
-  const [currentTime, setCurrentTime] = useState(0);
-  const [transcriptJumpTime, setTranscriptJumpTime] = useState<number | null>(null);
+  const playback = useMeetingPlayback(recordingId);
+  const { audioRef, open: showAudioPlayer, playbackRate, setPlaybackRate, currentTime } = playback;
+  const [activeTab, setActiveTab] = useState<MeetingTab>(() =>
+    meeting && Object.keys(meeting.latest_analysis || {}).length ? 'analysis' : 'transcript',
+  );
+  const sourcesDemand = useSectionDemand(meetingKey);
+  const companionDemand = useSectionDemand(recordingId);
+  const [transcriptDemandOwner, setTranscriptDemandOwner] = useState<string | null>(null);
+  const tabOwnerRef = useRef<{ recordingId: string | null; demoMode: boolean } | null>(null);
+  const [transcriptJump, setTranscriptJump] = useState<TranscriptJump | null>(null);
   const [turnCorrectionUndo, setTurnCorrectionUndo] = useState<{
     meetingId: string; transcriptionId: string; revisionId: string;
   } | null>(null);
@@ -243,6 +269,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     key: string; status: 'loading' | 'error'; message?: string;
   } | null>(null);
   const [transcriptDetailRetry, setTranscriptDetailRetry] = useState(0);
+  const [transcriptDetailVersion, setTranscriptDetailVersion] = useState(0);
   const {
     audioIntelligence,
     audioIntelligenceState,
@@ -265,7 +292,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   } = useMeetingAccessories({ recordingId, demoMode, lang });
   // The optional audio disclosure belongs to the selected Meeting, never its predecessor.
   useEffect(() => { setAudioIntelligenceOpen(false); }, [recordingId]);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const analysisMenuRef = useRef<HTMLDivElement | null>(null);
   const analysisMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -273,6 +300,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const loadInFlightRef = useRef<{
     key: string;
     queued: boolean;
+    controller: AbortController;
     promise: Promise<void>;
   } | null>(null);
   const userSelectedTabRef = useRef(false);
@@ -282,14 +310,13 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setSelectedScreenshotKey({ meetingId: recordingId, id: shot.screenshot_id });
   };
 
-  const handleTimestampClick = (time: number) => {
-    setShowAudioPlayer(true);
-    setTimeout(() => {
-      if (audioRef.current) {
-        audioRef.current.currentTime = time;
-        audioRef.current.play().catch(() => {});
-      }
-    }, 100);
+  const handleTimestampClick = (time: number, noteId?: string) => {
+    if (noteId && meeting?.transcription &&
+      (!Array.isArray(meeting.transcription.segments) || meeting.transcription.segments.length > 0)) {
+      selectTab('transcript');
+      setTranscriptJump({ time, noteId });
+    }
+    playback.seek(time);
   };
   // One canonical server owner for scoped reattribution, fingerprints and undo.
   const handleReassignTurn = async (segment: TranscriptionSegment, target: string | null) => {
@@ -298,24 +325,31 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     if (!id || !transcriptionId || demoMode) throw new Error('Meeting unavailable for correction');
     const rawCluster = segment.provider_speaker || segment.speaker_label;
     if (!rawCluster) throw new Error(lang === 'it' ? 'Nessuna voce originale verificabile' : 'No verifiable original voice');
-    const latest = await ApiClient.getTranscription(transcriptionId);
-    if (currentRecordingIdRef.current !== id) throw new Error('Meeting changed');
-    const matches = (latest.segments || []).filter((item) => item.id === segment.id);
-    if (matches.length !== 1 || matches[0].start !== segment.start ||
-      matches[0].end !== segment.end || matches[0].text !== segment.text ||
-      (matches[0].provider_speaker || matches[0].speaker_label) !== rawCluster) {
-      throw new Error(lang === 'it' ? 'La battuta è cambiata. Ricarica prima di correggere.'
-        : 'This turn changed. Reload before editing.');
+    const indexed = meeting?.transcription?.turn_index;
+    let expectedFingerprint = indexed?.fingerprint;
+    if (!expectedFingerprint) {
+      const latest = await ApiClient.getTranscription(transcriptionId);
+      if (currentRecordingIdRef.current !== id) throw new Error('Meeting changed');
+      const matches = (latest.segments || []).filter((item) => item.id === segment.id);
+      if (matches.length !== 1 || matches[0].start !== segment.start ||
+        matches[0].end !== segment.end || matches[0].text !== segment.text ||
+        (matches[0].provider_speaker || matches[0].speaker_label) !== rawCluster) {
+        throw new Error(lang === 'it' ? 'La battuta è cambiata. Ricarica prima di correggere.'
+          : 'This turn changed. Reload before editing.');
+      }
+      const review = await ApiClient.getSpeakerReview(transcriptionId);
+      expectedFingerprint = review.fingerprint;
     }
-    const review = await ApiClient.getSpeakerReview(transcriptionId);
     if (currentRecordingIdRef.current !== id) throw new Error('Meeting changed');
     const response = await ApiClient.commitSpeakerReview(transcriptionId, {
       action: 'reassign_turn', cluster: rawCluster, segment_id: segment.id,
-      target: target || undefined, expected_fingerprint: review.fingerprint,
-    });
+      target: target || undefined, expected_fingerprint: expectedFingerprint,
+    }, Boolean(indexed));
     if (currentRecordingIdRef.current !== id) return;
+    workspaceCache.invalidate((key) => key === `transcript:${transcriptionId}`, { drop: true });
     setMeeting((current) => current?.id === id
       ? { ...current, transcription: response.transcription } : current);
+    if (indexed) void load(true);
     setTurnCorrectionUndo({ meetingId: id, transcriptionId, revisionId: response.revision_id });
     showToast(lang === 'it' ? 'Attribuzione salvata · solo questa battuta' : 'Attribution saved · this turn only', 'success');
   };
@@ -330,10 +364,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       return;
     }
     try {
-      const result = await ApiClient.undoSpeakerReview(token.transcriptionId, token.revisionId);
+      const result = await ApiClient.undoSpeakerReview(token.transcriptionId, token.revisionId, Boolean(meeting?.transcription?.turn_index));
       if (currentRecordingIdRef.current !== token.meetingId) return;
+      workspaceCache.invalidate((key) => key === `transcript:${token.transcriptionId}`, { drop: true });
       setMeeting((current) => current?.id === token.meetingId
         ? { ...current, transcription: result.transcription } : current);
+      if (meeting?.transcription?.turn_index) void load(true);
       setTurnCorrectionUndo(null);
       showToast(lang === 'it' ? 'Attribuzione ripristinata' : 'Attribution restored', 'success');
     } catch (reason) {
@@ -347,27 +383,18 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       text,
       revision: note.revision,
     });
-    await loadNotes();
+    await loadNotes(true);
   };
 
   const handleDeleteNote = async (note: RecordingNote) => {
     if (!recordingId || demoMode) return;
     await ApiClient.deleteRecordingNote(recordingId, note.note_id);
-    await loadNotes();
+    await loadNotes(true);
   };
 
   const visualResultAvailable = meeting?.transcription?.stats?.visual_intelligence?.version === 2;
   const savedScreenshotCount = screenshots.length;
   const availableScreenshotCount = screenshots.filter((item) => item.available).length;
-  const keyMomentContexts = useMemo(
-    () => new Map(
-      screenshots.map((shot) => [
-        shot.screenshot_id,
-        keyMomentContext(shot, meeting?.transcription?.segments),
-      ]),
-    ),
-    [screenshots, meeting?.transcription?.segments],
-  );
   const screenshotById = useMemo(
     () => new Map(screenshots.map((shot) => [shot.screenshot_id, shot])),
     [screenshots],
@@ -375,10 +402,30 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const selectedScreenshot = selectedScreenshotKey?.meetingId === recordingId
     ? screenshotById.get(selectedScreenshotKey.id) || null
     : null;
-  const selectedKeyMomentContext = selectedScreenshot
-    ? keyMomentContexts.get(selectedScreenshot.screenshot_id)
-    : null;
   const visualEvidenceCount = visualFrameCount + availableScreenshotCount;
+  // Transcript turns are required by the active transcript/speaker view, a
+  // visible reference transcript, or visible/clicked screenshot evidence.
+  // Once demanded, keep the current visit stable across toggling tabs.
+  const transcriptNeeded = Boolean(recordingId && meeting?.id === recordingId && meeting.transcription && (
+    transcriptDemandOwner === recordingId || activeTab === 'transcript' || activeTab === 'speakers'
+      || companionDemand.demanded || selectedScreenshot !== null
+      || (sourcesDemand.demanded && savedScreenshotCount > 0)
+  ));
+  const turnIndex = meeting?.transcription?.turn_index;
+  const indexedId = meeting?.transcription?.id || meeting?.transcription?.saved_id;
+  const pagedSource = useMemo<PagedTranscript | undefined>(() =>
+    turnIndex && indexedId ? { id: indexedId, index: turnIndex } : undefined, [turnIndex, indexedId]);
+  const segmentCount = turnIndex?.segment_count ?? meeting?.transcription?.segments?.length ?? 0;
+  const waitingLink = Boolean(turnIndex?.has_verified_diarization && transcriptNeeded && !demoMode
+    && !['recording', 'finalizing', 'recoverable', 'interrupted'].includes(meeting?.recording.status || '')
+    && !(speakerAutoLink?.meetingId === meeting?.id && speakerAutoLink?.transcriptionId === indexedId));
+  const transcriptReady = !meeting?.transcription || (Boolean(turnIndex) && !waitingLink) || Array.isArray(meeting.transcription.segments);
+  const transcriptLoadError = Boolean(meeting?.transcription && !transcriptReady
+    && transcriptDetailLoad?.key === meeting.id + ':' + (meeting.transcription.id || meeting.transcription.saved_id)
+    && transcriptDetailLoad?.status === 'error');
+  useEffect(() => {
+    if (transcriptNeeded && recordingId) setTranscriptDemandOwner(recordingId);
+  }, [transcriptNeeded, recordingId]);
   const { data: visualData, loading: visualLoading, error: visualError } = useVisualIntelligence(
     demoMode ? null : recordingId,
     Boolean(
@@ -402,8 +449,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     });
     return groups;
   }, [screenshotGroups]);
-  const collapsedKeyMoments = useMemo(() => {
-    const groupedMembers = new Set(screenshotGroups.flatMap((group) => group.screenshot_ids));
+  const visibleKeyMoments = useMemo(() => {
+    if (showAllScreenshots) {
+      return screenshots.map((shot) => ({ shot, group: null as VisualManualScreenshotGroup | null, sortTime: shot.timestamp }));
+    }
     const items: Array<{ shot: RecordingScreenshot; group: VisualManualScreenshotGroup | null; sortTime: number }> = [];
 
     screenshotGroups.forEach((group) => {
@@ -413,15 +462,32 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       }
     });
     screenshots.forEach((shot) => {
-      if (!groupedMembers.has(shot.screenshot_id)) {
+      if (!groupByScreenshotId.has(shot.screenshot_id)) {
         items.push({ shot, group: null, sortTime: shot.timestamp });
       }
     });
-    return items.sort((left, right) => left.sortTime - right.sortTime || left.shot.sequence - right.shot.sequence);
-  }, [screenshotById, screenshotGroups, screenshots]);
-  const visibleKeyMoments = showAllScreenshots
-    ? screenshots.map((shot) => ({ shot, group: null as VisualManualScreenshotGroup | null, sortTime: shot.timestamp }))
-    : collapsedKeyMoments.slice(0, 6);
+    const collapsedKeyMoments = items.sort((left, right) => left.sortTime - right.sortTime || left.shot.sequence - right.shot.sequence);
+    return collapsedKeyMoments.slice(0, 6);
+  }, [showAllScreenshots, screenshots, screenshotGroups, screenshotById, groupByScreenshotId]);
+  // Derive text only for visible cards. A marker can still open a hidden capture directly.
+  const contextShots = useMemo(() => sourcesDemand.demanded ? visibleKeyMoments.map(({shot}) => shot) : [], [visibleKeyMoments, sourcesDemand.demanded]);
+  const remoteContexts = useTurnContexts(transcriptReady ? pagedSource : undefined, contextShots.map(shot => shot.timestamp));
+  const keyMomentContexts = useMemo(() => new Map(contextShots.map((shot, i) => [
+    shot.screenshot_id,
+    pagedSource ? remoteContexts.data?.[i] || {excerpt: '', speakers: [], start: null, end: null} : keyMomentContext(shot, meeting?.transcription?.segments),
+  ])), [contextShots, pagedSource, remoteContexts.data, meeting?.transcription?.segments]);
+  const selectedInGallery = Boolean(selectedScreenshot && contextShots.some(shot => shot.screenshot_id === selectedScreenshot.screenshot_id));
+  const remoteSelectedContext = useTurnContexts(transcriptReady ? pagedSource : undefined,
+    selectedScreenshot && !selectedInGallery ? [selectedScreenshot.timestamp] : []);
+  const selectedKeyMomentContext = selectedScreenshot
+    ? pagedSource
+      ? (selectedInGallery ? keyMomentContexts.get(selectedScreenshot.screenshot_id) : remoteSelectedContext.data?.[0])
+      : keyMomentContexts.get(selectedScreenshot.screenshot_id) ?? keyMomentContext(selectedScreenshot, meeting?.transcription?.segments)
+    : null;
+  const selectedContextRead = selectedInGallery ? remoteContexts : remoteSelectedContext;
+  const selectedContextError = transcriptLoadError || selectedContextRead.error;
+  const selectedContextReady = transcriptReady && (!pagedSource || !selectedScreenshot ||
+    (selectedInGallery ? Boolean(remoteContexts.data) : Boolean(remoteSelectedContext.data)));
   const visibleOriginalCount = visibleKeyMoments.reduce(
     (count, item) => count + (item.group?.screenshot_ids.length || 1),
     0,
@@ -485,6 +551,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       !meeting
       || !selectedScreenshot
       || !selectedKeyMomentVisual
+      || !selectedContextReady
       || visualSourcesStale
       || !momentQuestion.trim()
       || momentAskStatus === 'submitting'
@@ -538,34 +605,45 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     }
   };
 
-  const load = () => {
+  const load = (force = true) => {
     if (!recordingId) return Promise.resolve();
     const key = `${recordingId}:${demoMode ? 'demo' : 'live'}:${lang}`;
     const activeLoad = loadInFlightRef.current;
     if (activeLoad?.key === key) {
-      activeLoad.queued = true;
+      if (force) activeLoad.queued = true;
       return activeLoad.promise;
     }
 
     // Assign identity before starting the request so stale completions cannot
     // publish state for another meeting or an unmounted view.
-    const request = { key, queued: false, promise: Promise.resolve() };
+    const request = { key, queued: false, controller: new AbortController(), promise: Promise.resolve() };
     loadInFlightRef.current = request;
     request.promise = (async () => {
       try {
         setError(null);
         let data: Meeting;
-        if (demoMode) {
-          const demoMeetings = getDemoMeetings(lang);
+        if (demo) {
+          const demoMeetings = demo.getDemoMeetings(lang);
           const matched = demoMeetings.find((m) => m.id === recordingId);
           if (!matched) {
             throw new Error(t('meeting.errorNotFound'));
           }
           data = matched;
         } else {
-          data = await ApiClient.getMeeting(recordingId);
+          data = await workspaceCache.read(`meeting:${recordingId}`,
+            (signal) => ApiClient.getMeeting(recordingId, signal),
+            { force, signal: request.controller.signal },
+          );
         }
         if (loadInFlightRef.current !== request) return;
+        const transcriptionId = data.transcription?.id || data.transcription?.saved_id;
+        // A terminal job or explicit refresh may have changed existing turns
+        // without changing their transcription identity. The next detail read
+        // must not reuse an older transcription snapshot.
+        if (force && transcriptionId) {
+          workspaceCache.invalidate((cacheKey) => cacheKey === `transcript:${transcriptionId}`, { drop: true });
+          setTranscriptDetailVersion((version) => version + 1);
+        }
         setMeeting(data);
         const availableTypes = Object.keys(data.latest_analysis || {});
         if (availableTypes.length > 0) {
@@ -578,6 +656,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         }
       } catch (err: any) {
         if (loadInFlightRef.current !== request) return;
+        if (request.controller.signal.aborted) return;
         setError(err?.message || t('meeting.errorNotAvailable'));
       } finally {
         if (loadInFlightRef.current === request) {
@@ -592,14 +671,38 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     return request.promise;
   };
 
+  const applyUpdatedTranscription = (transcription: Transcription) => {
+    if (pagedSource && !transcription.turn_index) { void load(true); return; }
+    setMeeting(current => current?.id === recordingId ? { ...current, transcription } : current);
+    if (pagedSource) void load(true);
+  };
+
   useEffect(() => {
-    setLoading(true);
-    setMeeting(null);
+    const cached = meetingKey ? workspaceCache.peek<Meeting>(meetingKey) : undefined;
+    setLoading(!cached);
+    setMeeting(cached ?? null);
     setIncludeScreenshots(true);
     setShowAllScreenshots(false);
-    userSelectedTabRef.current = false;
-    void load();
+    // Consume on commit, not render. A StrictMode replay or language change
+    // must not erase the selected tab before the async meeting load finishes.
+    const owner = tabOwnerRef.current;
+    if (!owner || owner.recordingId !== recordingId || owner.demoMode !== demoMode) {
+      tabOwnerRef.current = { recordingId, demoMode };
+      const previousTab = !demoMode && advancedReturn?.recordingId === recordingId
+        ? advancedReturn.tab
+        : null;
+      advancedReturn = null;
+      setTranscriptJump(null);
+      setSpeakerAutoLink(null);
+      setTranscriptDetailLoad(null);
+      setTranscriptDemandOwner(null);
+      userSelectedTabRef.current = previousTab !== null;
+      setActiveTab(previousTab ?? (cached && Object.keys(cached.latest_analysis || {}).length ? 'analysis' : 'transcript'));
+    }
+    void load(Boolean(cached && (cached.jobs || []).some((job) => activeJobStatuses.has(job.status))));
     return () => {
+      // Release our cache consumer; other active views/prefetches may share it.
+      loadInFlightRef.current?.controller.abort();
       // Invalidates the previous request and any queued same-key refresh.
       loadInFlightRef.current = null;
     };
@@ -612,12 +715,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     const selectedMeeting = meeting;
     const trans = selectedMeeting?.transcription;
     const transcriptionId = trans?.id || trans?.saved_id;
-    if (!selectedMeeting || !transcriptionId || demoMode ||
+    if (!transcriptNeeded || !selectedMeeting || selectedMeeting.id !== recordingId || !transcriptionId || demoMode ||
       ['recording', 'finalizing', 'recoverable', 'interrupted'].includes(selectedMeeting.recording.status)) return;
     // One idempotent reconciliation per meeting visit. A return from another
     // meeting must re-read the canonical source and honor any newer edits.
     let live = true;
-    void ApiClient.autoLinkVerifiedSpeakers(transcriptionId).then((result) => {
+    void ApiClient.autoLinkVerifiedSpeakers(transcriptionId, Boolean(trans?.turn_index)).then((result) => {
       if (!live || currentRecordingIdRef.current !== selectedMeeting.id) return;
       setSpeakerAutoLink({
         meetingId: selectedMeeting.id, transcriptionId,
@@ -628,6 +731,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         setMeeting((current) => current?.id === selectedMeeting.id &&
           (current.transcription?.id || current.transcription?.saved_id) === transcriptionId
           ? { ...current, transcription: result.transcription! } : current);
+        if (result.transcription.turn_index) void load(true);
       }
     }).catch(() => {
       if (live && currentRecordingIdRef.current === selectedMeeting.id) {
@@ -639,7 +743,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     });
     return () => { live = false; };
   }, [meeting?.id, meeting?.transcription?.id, meeting?.transcription?.saved_id,
-    meeting?.recording?.status, demoMode]);
+    meeting?.recording?.status, demoMode, recordingId, transcriptNeeded]);
 
   // The Meeting read model deliberately omits heavy ASR segments. Fetch the
   // existing canonical full transcription on demand, after local automatic
@@ -649,7 +753,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     const selectedMeeting = meeting;
     const trans = selectedMeeting?.transcription;
     const transcriptionId = trans?.id || trans?.saved_id;
-    if (!selectedMeeting || !transcriptionId || demoMode || Array.isArray(trans?.segments)) return;
+    if (!transcriptNeeded || !selectedMeeting || selectedMeeting.id !== recordingId || !transcriptionId || demoMode || trans?.turn_index || Array.isArray(trans?.segments)) return;
     const identity = selectedMeeting.id + ':' + transcriptionId;
     const settled = speakerAutoLink?.meetingId === selectedMeeting.id &&
       speakerAutoLink.transcriptionId === transcriptionId;
@@ -658,8 +762,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     if (!settled && !recordingActive) return;
 
     let live = true;
+    const controller = new AbortController();
     setTranscriptDetailLoad({ key: identity, status: 'loading' });
-    void ApiClient.getTranscription(transcriptionId).then((full) => {
+    void workspaceCache.read(`transcript:${transcriptionId}`,
+      (signal) => ApiClient.getTranscription(transcriptionId, signal),
+      { signal: controller.signal, ttl: 120_000 },
+    ).then((full) => {
       if (!live || currentRecordingIdRef.current !== selectedMeeting.id) return;
       setMeeting((current) => {
         if (current?.id !== selectedMeeting.id ||
@@ -672,20 +780,22 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       if (!live || currentRecordingIdRef.current !== selectedMeeting.id) return;
       setTranscriptDetailLoad({ key: identity, status: 'error', message: String(reason) });
     });
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [meeting?.id, meeting?.transcription?.id, meeting?.transcription?.saved_id,
-    meeting?.transcription?.segments, meeting?.recording?.status, demoMode,
+    meeting?.transcription?.segments, meeting?.transcription?.turn_index, meeting?.recording?.status, demoMode,
     speakerAutoLink?.meetingId, speakerAutoLink?.transcriptionId, speakerAutoLink?.status,
-    transcriptDetailRetry]);
+    transcriptDetailRetry, transcriptDetailVersion, recordingId, transcriptNeeded]);
 
   const undoAutomaticSpeakerLink = async () => {
     const token = speakerAutoLink;
     if (!token?.revisionId || token.meetingId !== recordingId) return;
     try {
-      const response = await ApiClient.undoSpeakerReview(token.transcriptionId, token.revisionId);
+      const response = await ApiClient.undoSpeakerReview(token.transcriptionId, token.revisionId, Boolean(meeting?.transcription?.turn_index));
       if (currentRecordingIdRef.current !== token.meetingId) return;
+      workspaceCache.invalidate((key) => key === `transcript:${token.transcriptionId}`, { drop: true });
       setMeeting((current) => current?.id === token.meetingId
         ? { ...current, transcription: response.transcription } : current);
+      if (meeting?.transcription?.turn_index) void load(true);
       setSpeakerAutoLink({ ...token, status: 'undone', revisionId: undefined });
       showToast(lang === 'it' ? 'Attribuzione automatica annullata' : 'Automatic attribution undone', 'success');
     } catch (reason) {
@@ -694,31 +804,36 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   };
 
   useEffect(() => {
-    if (!detailsOpen || !recordingId || demoMode || diagnosticReport || diagnosticsLoading || diagnosticsError) return;
+    if (!detailsOpen || !recordingId || meeting?.id !== recordingId || demoMode || diagnosticReport || diagnosticsLoading || diagnosticsError) return;
     void loadDiagnostics();
-  }, [detailsOpen, recordingId, demoMode, diagnosticReport, diagnosticsLoading, diagnosticsError]);
+  }, [detailsOpen, recordingId, meeting?.id, demoMode, diagnosticReport, diagnosticsLoading, diagnosticsError]);
 
   useEffect(() => {
-    if (!recordingId || demoMode || screenshotsState !== 'idle') return;
-    void loadScreenshots();
-  }, [recordingId, demoMode, screenshotsState]);
+    if (!recordingId || meeting?.id !== recordingId || demoMode || screenshotsState !== 'idle') return;
+    // Transcript markers and analysis/preparation actions also use this list.
+    if (activeTab === 'transcript' || activeTab === 'analysis' || sourcesDemand.demanded || !meeting.transcription) {
+      void loadScreenshots();
+    }
+  }, [recordingId, meeting?.id, meeting?.transcription?.id, demoMode, screenshotsState, activeTab, sourcesDemand.demanded]);
 
   useEffect(() => {
-    if (!recordingId || demoMode || notesState !== 'idle') return;
-    void loadNotes();
-  }, [recordingId, demoMode, notesState]);
+    if (!recordingId || meeting?.id !== recordingId || demoMode || notesState !== 'idle') return;
+    // Notes are needed by the timeline and transcript markers, not by hidden tabs.
+    if (activeTab === 'transcript' || companionDemand.demanded || sourcesDemand.demanded) void loadNotes();
+  }, [recordingId, meeting?.id, demoMode, notesState, activeTab, companionDemand.demanded, sourcesDemand.demanded]);
 
   useEffect(() => {
     if (
       activeTab !== 'analysis'
       || !recordingId
       || demoMode
+      || meeting?.id !== recordingId
       || !meeting?.transcription
       || visualEnabled
       || visualFramesState !== 'idle'
     ) return;
     void loadVisualFrames();
-  }, [activeTab, recordingId, demoMode, meeting?.transcription?.id, visualEnabled, visualFramesState]);
+  }, [activeTab, recordingId, demoMode, meeting?.id, meeting?.transcription?.id, visualEnabled, visualFramesState]);
 
   const activeJobs = useMemo(
     () => (meeting?.jobs || []).filter((job) => activeJobStatuses.has(job.status)),
@@ -749,6 +864,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const openAdvancedTranscription = () => {
     if (!meeting || demoMode || isBusy) return;
+    advancedReturn = { recordingId: meeting.id, tab: activeTab };
     navigateTo(
       'transcription',
       recordingTranscriptionRoute(meeting.id, meeting.transcription ? 'retranscribe' : 'transcribe'),
@@ -781,9 +897,9 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setExistingProjects([]);
     setProjectPickerOpen(true);
     try {
-      const response = await ApiClient.listProjects();
+      const projects = await workspaceCache.read(PROJECT_SUMMARY_KEY, loadProjectSummaries);
       if (currentRecordingIdRef.current !== id) return;
-      setExistingProjects((response.items || [])
+      setExistingProjects(projects
         .filter((project) => !project.is_unassigned)
         .map((project) => project.name));
     } catch {
@@ -933,6 +1049,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const focusTab = (tab: MeetingTab) => {
     userSelectedTabRef.current = true;
+    setTranscriptJump(null);
     setActiveTab(tab);
     window.requestAnimationFrame(() => {
       document.getElementById(`meeting-tab-${tab}`)?.focus();
@@ -941,6 +1058,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
   const selectTab = (tab: MeetingTab) => {
     userSelectedTabRef.current = true;
+    setTranscriptJump(null);
     setActiveTab(tab);
   };
 
@@ -983,12 +1101,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     return (
       <div className="border border-border-subtle rounded-lg p-8 text-center">
         <p className="text-text-secondary">{t('meeting.selectMeetingFromToday')}</p>
-        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{t('meeting.backToToday')}</Button>
+        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{backLabel || t('meeting.backToToday')}</Button>
       </div>
     );
   }
 
-  if (loading) {
+  if (loading || (meeting && meeting.id !== recordingId)) {
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-3" role="status" aria-live="polite">
         <Loader2 className="w-8 h-8 animate-spin text-accent" aria-hidden="true" />
@@ -1001,7 +1119,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     return (
       <div className="border border-border-subtle rounded-lg p-8 text-center" role="alert">
         <p className="text-danger">{error || t('meeting.errorNotFound')}</p>
-        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{t('meeting.backToToday')}</Button>
+        <Button className="mt-4" variant="secondary" onClick={() => goBack()}>{backLabel || t('meeting.backToToday')}</Button>
       </div>
     );
   }
@@ -1039,9 +1157,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   // Empty Analysis is a task: show its outcome choice before optional source review.
   const showAnalysisOutcomeFirst = activeTab === 'analysis' && !selectedRun && !isBusy;
   const sourcesGallery = demoMode ? null : (
+        <div ref={sourcesDemand.ref}>
         <MeetingSourcesGallery
           lang={lang}
           notes={notes}
+          notesState={notesState}
+          transcriptReady={transcriptReady && (!pagedSource || !remoteContexts.loading)}
           screenshotsState={screenshotsState}
           savedScreenshotCount={savedScreenshotCount}
           showAllScreenshots={showAllScreenshots}
@@ -1053,9 +1174,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
           screenshotTimestampLabel={screenshotTimestampLabel}
           onOpenScreenshot={openKeyMoment}
           onSeek={handleTimestampClick}
-          onReloadScreenshots={() => void loadScreenshots()}
+          onReloadScreenshots={() => void loadScreenshots(true)}
           onToggleShowAll={() => setShowAllScreenshots((value) => !value)}
         />
+        </div>
   );
 
   const enrichmentBadge = (status?: string) => {
@@ -1101,7 +1223,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 </form>
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
-                  <h2 className="min-w-0 truncate text-2xl font-bold tracking-tight text-text-primary">{title}</h2>
+                  <h1 className="min-w-0 truncate text-2xl font-bold tracking-tight text-text-primary">{title}</h1>
                   {!demoMode && (
                     <button type="button" disabled={isBusy}
                       onClick={() => { setEditedTitle(meeting.recording.title || ''); setEditingTitle(true); }}
@@ -1164,7 +1286,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setShowAudioPlayer((prev) => !prev)}
+              onClick={playback.toggle}
               className={cn('h-8 px-2.5', showAudioPlayer && 'bg-bg-hover text-text-primary')}
               aria-expanded={showAudioPlayer}
               aria-controls="meeting-audio-player"
@@ -1172,7 +1294,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               <PlayCircle className="w-4 h-4 text-accent" aria-hidden="true" />
               <span>{t('meeting.audioTitle')}</span>
             </Button>
-            <Button variant="ghost" size="sm" onClick={load} className="h-8 px-2.5">
+            <Button variant="ghost" size="sm" onClick={() => void load()} className="h-8 px-2.5">
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               <span>{t('meeting.btnUpdate')}</span>
             </Button>
@@ -1190,9 +1312,23 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 <PlayCircle className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
                 {t('meeting.audioTitle')}
               </span>
+              <select
+                aria-label={lang === 'it' ? 'Velocità di riproduzione' : 'Playback speed'}
+                className="ml-auto rounded-lg border border-border-subtle bg-bg-elevated px-2 py-1 text-xs text-text-primary"
+                value={playbackRate}
+                onChange={(event) => {
+                  const speed = Number(event.target.value);
+                  if (audioRef.current) audioRef.current.playbackRate = speed;
+                  setPlaybackRate(speed);
+                }}
+              >
+                {[0.75, 1, 1.25, 1.5, 1.75, 2].map(speed => (
+                  <option key={speed} value={speed}>{speed.toLocaleString(lang)}×</option>
+                ))}
+              </select>
               <button
                 type="button"
-                onClick={() => setShowAudioPlayer(false)}
+                onClick={playback.close}
                 className="text-[10px] text-text-muted hover:text-text-primary transition-colors font-semibold cursor-pointer"
               >
                 {lang === 'it' ? 'Nascondi' : 'Hide'}
@@ -1203,9 +1339,19 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               controls
               src={`/v1/recordings/${meeting.id}/audio`}
               className="h-9 w-full"
-              autoPlay
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              key={meeting.id}
+              preload="metadata"
+              onLoadedMetadata={(event) => playback.onMetadata(event.currentTarget)}
+              onError={playback.onError}
+              onPlaying={playback.onPlaying}
+              onRateChange={(event) => setPlaybackRate(event.currentTarget.playbackRate)}
+              onTimeUpdate={(e) => playback.onTimeUpdate(e.currentTarget.currentTime)}
             />
+            {playback.unavailable && (
+              <p role="status" className="mt-2 text-sm text-text-secondary">
+                {lang === 'it' ? 'Riproduzione non avviata. Riprova dai controlli audio.' : 'Playback could not start. Try the audio controls.'}
+              </p>
+            )}
           </div>
         )}
       </section>
@@ -1349,7 +1495,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   </p>
                 </div>
               </div>
-              <Button size="sm" variant="ghost" onClick={loadNotes}>
+              <Button size="sm" variant="ghost" onClick={() => void loadNotes(true)}>
                 {lang === 'it' ? 'Riprova' : 'Retry'}
               </Button>
             </div>
@@ -1404,7 +1550,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
           </div>
         )}
 
-        <main className="flex flex-col gap-5 w-full">
+        <div className="flex flex-col gap-5 w-full">
           <div
             ref={tabListRef}
             className="flex border border-border-subtle bg-bg-surface/30 p-1 rounded-xl gap-1"
@@ -1430,12 +1576,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             >
               <FileText className="w-4 h-4" aria-hidden="true" />
               <span>{t('meeting.tabTranscript')}</span>
-              {Boolean(meeting.transcription?.segments?.length) && (
+              {segmentCount > 0 && (
                 <span className={cn(
                   'ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold border',
                   activeTab === 'transcript' ? 'bg-white/20 border-white/20 text-white' : 'bg-bg-elevated border-border-subtle text-text-secondary',
                 )} title={lang === 'it' ? 'Interventi temporizzati' : 'Timed transcript turns'}>
-                  {meeting.transcription!.segments!.length}
+                  {segmentCount}
                 </span>
               )}
             </button>
@@ -1500,7 +1646,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                     <span className="text-xs text-text-secondary font-medium">
                       {meeting.transcription?.text && (
                         <span>
-                          {meeting.transcription.text.split(/\s+/).filter(Boolean).length} {lang === 'it' ? 'parole' : 'words'}
+                          {turnIndex?.word_count ?? meeting.transcription.text.split(/\s+/).filter(Boolean).length} {lang === 'it' ? 'parole' : 'words'}
                         </span>
                       )}
                     </span>
@@ -1532,8 +1678,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   speakerAutoLink.transcriptionId === (meeting.transcription?.id || meeting.transcription?.saved_id) &&
                   ((speakerAutoLink.status === 'no_timed_text' && Boolean(meeting.transcription?.text?.trim())) ||
                     (speakerAutoLink.status === 'no_verified_diarization' &&
-                      (meeting.transcription?.segments || []).some((segment) => segment.text?.trim() &&
-                        (!segment.provider_speaker || ['computer', 'system', 'mixed'].includes(segment.provider_speaker.toLowerCase()))))) && (
+                      (turnIndex?.has_generic_speaker ?? (meeting.transcription?.segments || []).some((segment) => segment.text?.trim() &&
+                        (!segment.provider_speaker || ['computer', 'system', 'mixed'].includes(segment.provider_speaker.toLowerCase())))))) && (
                     <div role="status" data-transcript-speaker-link={speakerAutoLink.status}
                       className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3 text-xs text-text-secondary">
                       <span>{speakerAutoLink.status === 'no_timed_text'
@@ -1548,7 +1694,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       </Button>
                     </div>
                   )}
-                {meeting.transcription && !Array.isArray(meeting.transcription.segments) &&
+                {meeting.transcription && !transcriptReady &&
                   transcriptDetailLoad?.key === meeting.id + ':' +
                     (meeting.transcription.id || meeting.transcription.saved_id) &&
                   transcriptDetailLoad.status === 'error' && (
@@ -1562,7 +1708,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       </Button>
                     </div>
                   )}
-                {meeting.transcription && !Array.isArray(meeting.transcription.segments) &&
+                {meeting.transcription && !transcriptReady &&
                   !(transcriptDetailLoad?.key === meeting.id + ':' +
                     (meeting.transcription.id || meeting.transcription.saved_id) &&
                     transcriptDetailLoad.status === 'error') ? (
@@ -1571,18 +1717,19 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     {lang === 'it' ? 'Caricamento interventi e voci…' : 'Loading turns and speakers…'}
                   </div>
-                ) : meeting.transcription?.segments?.length ? (
+                ) : segmentCount > 0 && meeting.transcription ? (
                   <div className="p-4 sm:p-5 bg-bg-elevated">
                     <TranscriptTextView
-                      segments={meeting.transcription.segments}
+                      segments={meeting.transcription.segments || EMPTY_TURNS}
+                      paged={pagedSource}
                       speakerMappings={speakerMappings}
-                      sourceTrackLabels={(meeting.transcription.source_tracks || []).map((track) => track.label)}
+                      sourceTrackLabels={turnIndex?.source_track_labels || (meeting.transcription.source_tracks || []).map((track) => track.label)}
                       initialDisplayMode="conversation"
                       onIdentifySpeakers={() => selectTab('speakers')}
                       onReassignTurn={demoMode ? undefined : handleReassignTurn}
                       onRefreshTranscript={load}
                       turnOverrides={(meeting.transcription.stats?.speaker_review as { segment_assignments?: Record<string, string> } | undefined)?.segment_assignments || {}}
-                      jumpToTime={transcriptJumpTime}
+                      jumpToTime={transcriptJump}
                       onTimestampClick={handleTimestampClick}
                       currentTime={currentTime}
                       screenshots={screenshots}
@@ -1787,6 +1934,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   {meeting.transcription && (
                     <section
                       aria-label={lang === 'it' ? 'Trascrizione di riferimento' : 'Reference transcript'}
+                      ref={companionDemand.ref}
                       data-meeting-transcript-companion="true"
                       className="min-w-0 border-t border-border-subtle bg-bg-surface/40 xl:border-l xl:border-t-0"
                     >
@@ -1806,17 +1954,23 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                         </Button>
                       </div>
                       <div className="max-h-[min(60vh,640px)] overflow-y-auto p-4 focus-within:ring-2 focus-within:ring-inset focus-within:ring-border-focus" data-meeting-transcript-companion-content="true">
-                        {meeting.transcription.segments?.length ? (
+                        {!transcriptReady && !transcriptLoadError ? (
+                          <div data-transcript-detail-loading="true" role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            {lang === 'it' ? 'Caricamento interventi e voci…' : 'Loading turns and speakers…'}
+                          </div>
+                        ) : segmentCount > 0 ? (
                           <TranscriptTextView
-                            segments={meeting.transcription.segments}
+                            segments={meeting.transcription.segments || EMPTY_TURNS}
+                            paged={pagedSource}
                             speakerMappings={speakerMappings}
-                            sourceTrackLabels={(meeting.transcription.source_tracks || []).map((track) => track.label)}
+                            sourceTrackLabels={turnIndex?.source_track_labels || (meeting.transcription.source_tracks || []).map((track) => track.label)}
                             initialDisplayMode="conversation"
                             onIdentifySpeakers={() => selectTab('speakers')}
                             onReassignTurn={demoMode ? undefined : handleReassignTurn}
                             onRefreshTranscript={load}
                             turnOverrides={(meeting.transcription.stats?.speaker_review as { segment_assignments?: Record<string, string> } | undefined)?.segment_assignments || {}}
-                            jumpToTime={transcriptJumpTime}
+                            jumpToTime={transcriptJump}
                             onTimestampClick={handleTimestampClick}
                             currentTime={currentTime}
                             screenshots={screenshots}
@@ -1826,9 +1980,19 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                             onDeleteNote={handleDeleteNote}
                           />
                         ) : (
-                          <p className="whitespace-pre-wrap text-sm leading-relaxed text-text-secondary">
-                            {meeting.transcription.text}
-                          </p>
+                          <>
+                            {transcriptLoadError && (
+                              <div role="alert" className="mb-3 text-xs text-text-secondary">
+                                {lang === 'it' ? 'Interventi non disponibili.' : 'Transcript turns unavailable.'}
+                                <Button size="sm" variant="ghost" onClick={() => setTranscriptDetailRetry((n) => n + 1)}>
+                                  {lang === 'it' ? 'Riprova' : 'Retry'}
+                                </Button>
+                              </div>
+                            )}
+                            <p className="whitespace-pre-wrap text-sm leading-relaxed text-text-secondary">
+                              {meeting.transcription.text}
+                            </p>
+                          </>
                         )}
                       </div>
                     </section>
@@ -1845,7 +2009,15 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 tabIndex={0}
                 className="animate-in fade-in duration-200"
               >
-                {meeting.transcription ? (
+                {meeting.transcription && !transcriptReady ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-border-subtle bg-bg-elevated p-5 text-sm text-text-secondary" role={transcriptLoadError ? 'alert' : 'status'}>
+                    {!transcriptLoadError && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    {transcriptLoadError
+                      ? (lang === 'it' ? 'Interventi non disponibili.' : 'Transcript turns unavailable.')
+                      : (lang === 'it' ? 'Caricamento interventi e voci…' : 'Loading turns and speakers…')}
+                    {transcriptLoadError && <Button size="sm" variant="ghost" onClick={() => setTranscriptDetailRetry((n) => n + 1)}>{lang === 'it' ? 'Riprova' : 'Retry'}</Button>}
+                  </div>
+                ) : meeting.transcription ? (
                   <>
                     <SpeakerDiarizationEditor
                       key={meeting.transcription.id || meeting.transcription.saved_id}
@@ -1853,15 +2025,13 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       recordingId={meeting.id}
                       durationSeconds={recordingDuration}
                       readOnly={demoMode}
-                      onPlaybackStart={() => audioRef.current?.pause()}
+                      onPlaybackStart={playback.pause}
                       onJumpToTranscript={(time) => {
-                        setTranscriptJumpTime(time);
                         selectTab('transcript');
+                        setTranscriptJump({ time });
                         handleTimestampClick(time);
                       }}
-                      onUpdated={(transcription) => setMeeting((current) => (
-                        current ? { ...current, transcription } : current
-                      ))}
+                      onUpdated={(transcription) => applyUpdatedTranscription(transcription)}
                     />
                   </>
                 ) : (
@@ -1870,24 +2040,22 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                     <p className="text-sm text-text-secondary">{t('meeting.noSpeakerClusters')}</p>
                   </div>
                 )}
-                {!demoMode && meeting.recording.status !== 'recording' && (
-                  <details data-speaker-advanced-tools="true" className="mt-3 rounded-xl border border-border-subtle bg-bg-surface/40">
+                {!demoMode && transcriptReady && meeting.recording.status !== 'recording' && (
+                  <details data-speaker-advanced-tools="true" open={speakerAdvancedOpen} onToggle={(event) => setSpeakerAdvancedOpen(event.currentTarget.open)} className="mt-3 rounded-xl border border-border-subtle bg-bg-surface/40">
                     <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus">
                       {lang === 'it' ? 'Migliora riconoscimento · opzioni avanzate' : 'Improve recognition · advanced options'}
                     </summary>
-                    <div className="px-4 pb-4">
-                      {meeting.transcription && !meeting.transcription.merged_sources?.length && (
+                    {speakerAdvancedOpen && <div className="px-4 pb-4">
+                      {meeting.transcription && !meeting.transcription.merged_sources?.length && !turnIndex?.is_merged && (
                         <CommunityOneReviewPanel
                           key={meeting.transcription.id || meeting.transcription.saved_id}
                           transcriptionId={(meeting.transcription.id || meeting.transcription.saved_id)!}
                           lang={lang}
-                          onUpdated={(transcription) => setMeeting((current) => (
-                            current ? { ...current, transcription } : current
-                          ))}
+                          onUpdated={(transcription) => applyUpdatedTranscription(transcription)}
                         />
                       )}
                       <DiarizationBenchmarkPanel recordingId={meeting.id} durationSeconds={recordingDuration} />
-                    </div>
+                    </div>}
                   </details>
                 )}
               </div>
@@ -1902,7 +2070,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               error={visualError}
             />
           )}
-        </main>
+        </div>
         {showAnalysisOutcomeFirst && sourcesGallery}
       </div>
 
@@ -2233,7 +2401,17 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   {selectedScreenshot.display_title ? ` · ${selectedScreenshot.display_title}` : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {segmentCount > 0 && (
+                  <Button size="sm" variant="secondary" onClick={() => {
+                    setSelectedScreenshotKey(null);
+                    selectTab('transcript');
+                    setTranscriptJump({ time: selectedScreenshot.timestamp, screenshotId: selectedScreenshot.screenshot_id });
+                    handleTimestampClick(selectedScreenshot.timestamp);
+                  }}>
+                    {lang === 'it' ? 'Ascolta nel testo' : 'Play in transcript'}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -2252,6 +2430,14 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               </div>
             </div>
             <div className="min-h-0 overflow-auto bg-black/5 p-3">
+              {!selectedContextReady && (
+                <div role={selectedContextError ? 'alert' : 'status'} className="mb-3 flex items-center gap-2 text-xs text-text-secondary">
+                  {selectedContextError
+                    ? (lang === 'it' ? 'Interventi non disponibili.' : 'Transcript turns unavailable.')
+                    : (lang === 'it' ? 'Caricamento contesto parlato…' : 'Loading spoken context…')}
+                  {selectedContextError && <Button size="sm" variant="ghost" onClick={() => { if (pagedSource) { void load(true); selectedContextRead.retry(); } else setTranscriptDetailRetry((n) => n + 1); }}>{lang === 'it' ? 'Riprova' : 'Retry'}</Button>}
+                </div>
+              )}
               {selectedKeyMomentContext?.excerpt && (
                 <div
                   className="mb-3 rounded-xl border border-border-subtle bg-bg-surface px-4 py-3"
@@ -2308,7 +2494,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                           }
                         >
                           {groupedShot.thumbnail_available ? (
-                            <img src={groupedShot.thumbnail_url} alt="" className="h-full w-full object-contain" />
+                            <img src={groupedShot.thumbnail_url} alt="" loading="lazy" className="h-full w-full object-contain" />
                           ) : (
                             <span className="flex h-full items-center justify-center text-[9px] text-text-muted">
                               {screenshotTimestampLabel(groupedShot.timestamp)}
@@ -2390,7 +2576,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                           <Button
                             size="sm"
                             onClick={() => void askAboutKeyMoment()}
-                            disabled={!momentQuestion.trim() || momentAskStatus === 'submitting' || momentAskStatus === 'running'}
+                            disabled={!selectedContextReady || !momentQuestion.trim() || momentAskStatus === 'submitting' || momentAskStatus === 'running'}
                             isLoading={momentAskStatus === 'submitting' || momentAskStatus === 'running'}
                           >
                             {lang === 'it' ? 'Chiedi' : 'Ask'}

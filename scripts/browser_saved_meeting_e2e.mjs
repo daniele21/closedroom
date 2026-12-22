@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinWebDriverFixtureLocale } from './ux_flows/browser_locale.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -11,6 +12,7 @@ import './test_speaker_presentation.mjs';
 const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const MEETING_ID = 'e2e-meeting';
 const ALTERNATE_MEETING_ID = 'e2e-meeting-other';
+const DELAYED_MEETING_IDS = ['e2e-meeting-delayed-success', 'e2e-meeting-delayed-error'];
 const AUTO_LINK_MEETING_ID = 'e2e-meeting-auto-link';
 const CONFIRM_MEETING_ID = 'e2e-meeting-confirm';
 const MIC_OWNED_MEETING_ID = 'e2e-meeting-mic-owned';
@@ -329,23 +331,30 @@ function fixtureServer(port) {
       delete compact.transcription.source_tracks;
       return json(res, 200, compact);
     }
-    if ([MEETING_ID, ALTERNATE_MEETING_ID].some((id) => pathname === `/v1/meetings/${id}`)) {
+    if ([MEETING_ID, ALTERNATE_MEETING_ID, ...DELAYED_MEETING_IDS].some((id) => pathname === `/v1/meetings/${id}`)) {
       const requestedId = pathname.slice('/v1/meetings/'.length);
       if (requestedId === MEETING_ID) counts.meeting += 1;
-      else counts.alternate_meeting += 1;
+      else if (requestedId === ALTERNATE_MEETING_ID) counts.alternate_meeting += 1;
       if (holdNextMeetingId === requestedId) {
         holdNextMeetingId = null;
         counts.held_meeting += 1;
         const gate = await new Promise((resolve) => heldMeetingResponses.push(resolve));
         if (gate === 'error') return json(res, 503, { detail: 'stale_meeting_fetch_failed' });
       }
+      if (DELAYED_MEETING_IDS.includes(requestedId)) {
+        return json(res, 200, {
+          ...meetingFixture, id: requestedId,
+          recording: { ...meetingFixture.recording, id: requestedId },
+          transcription: { ...meetingFixture.transcription, recording_id: requestedId },
+        });
+      }
       return json(res, 200, requestedId === MEETING_ID ? meetingFixture : alternateMeetingFixture);
     }
-    if (pathname === '/v1/projects') {
+    if (pathname === '/v1/projects' || pathname === '/v1/project-summaries') {
       counts.metadata_projects_list += 1;
       return json(res, 200, { items: [
-        { name: 'Browser E2E', is_unassigned: false },
-        { name: 'User Success', is_unassigned: false },
+        { name: 'Browser E2E', is_unassigned: false, meeting_count: 1, latest_meeting_at: meetingFixture.created_at },
+        { name: 'User Success', is_unassigned: false, meeting_count: 1, latest_meeting_at: alternateMeetingFixture.created_at },
       ] });
     }
     if (pathname === `/v1/recordings/${MEETING_ID}` && req.method === 'PATCH') {
@@ -880,6 +889,7 @@ class Browser {
       },
     });
     this.sessionId = value.sessionId;
+    await pinWebDriverFixtureLocale(webdriver, this.port, this.sessionId);
   }
 
   p(suffix) {
@@ -1120,6 +1130,12 @@ async function stop(process) {
   if (process.exitCode === null) process.kill('SIGKILL');
 }
 
+if (process.argv.includes('--fixture-only')) {
+  const { serveFixture } = await import('./ux_flows/fixture.mjs');
+  const port = await freePort();
+  await serveFixture(fixtureServer(port), port);
+}
+
 await fsp.rm(evidenceRoot, { recursive: true, force: true });
 await fsp.mkdir(path.join(evidenceRoot, 'logs'), { recursive: true });
 
@@ -1248,6 +1264,11 @@ try {
     `);
     if (!changed) throw new Error('could not update the Meeting route');
   };
+  // Test fixtures mutated directly by this harness do not emit a real app job
+  // event or PATCH. Reload deliberately when introducing a new fixture state;
+  // ordinary route returns below continue to exercise the warm read cache.
+  let fixtureRevision = 0;
+  const reloadMeetingFixture = (id) => browser.navigate(`http://127.0.0.1:${vitePort}/?fixtureRevision=${++fixtureRevision}#meeting/${id}`);
   const expectCurrentMeeting = async (title, forbiddenTitle, forbiddenTranscript) => {
     await waitText(browser, [title], 5000, true);
     const visible = await browser.execute(`
@@ -1278,13 +1299,15 @@ try {
   if (leaked) throw new Error('stale key-moment modal carried into alternate Meeting');
   await checkpoint(browser, '07-meeting-key-moment-scope');
 
-  holdNextMeetingId = MEETING_ID;
-  await setMeetingHash(MEETING_ID);
+  // Cold identities ensure held responses exist even when the other meetings
+  // are intentionally served from fresh cache on return.
+  holdNextMeetingId = DELAYED_MEETING_IDS[0];
+  await setMeetingHash(DELAYED_MEETING_IDS[0]);
   await waitCount('held_meeting', 1);
   const alternateRequestsBeforeReturn = counts.alternate_meeting;
   await setMeetingHash(ALTERNATE_MEETING_ID);
-  await waitCount('alternate_meeting', alternateRequestsBeforeReturn + 1);
   await expectCurrentMeeting('Alternate pricing review', 'Quarterly launch review', meetingFixture.transcription.text);
+  if (counts.alternate_meeting !== alternateRequestsBeforeReturn) throw new Error('warm return unexpectedly re-fetched alternate meeting');
   if (heldMeetingResponses.length !== 1) throw new Error('expected one delayed original Meeting response');
   heldMeetingResponses.shift()('success');
   await sleep(500);
@@ -1293,13 +1316,13 @@ try {
 
   await setMeetingHash(MEETING_ID);
   await expectCurrentMeeting('Quarterly launch review', 'Alternate pricing review', alternateMeetingFixture.transcription.text);
-  holdNextMeetingId = ALTERNATE_MEETING_ID;
-  await setMeetingHash(ALTERNATE_MEETING_ID);
+  holdNextMeetingId = DELAYED_MEETING_IDS[1];
+  await setMeetingHash(DELAYED_MEETING_IDS[1]);
   await waitCount('held_meeting', 2);
   const originalRequestsBeforeReturn = counts.meeting;
   await setMeetingHash(MEETING_ID);
-  await waitCount('meeting', originalRequestsBeforeReturn + 1);
   await expectCurrentMeeting('Quarterly launch review', 'Alternate pricing review', alternateMeetingFixture.transcription.text);
+  if (counts.meeting !== originalRequestsBeforeReturn) throw new Error('warm return unexpectedly re-fetched original meeting');
   if (heldMeetingResponses.length !== 1) throw new Error('expected one delayed alternate Meeting response');
   heldMeetingResponses.shift()('error');
   await sleep(500);
@@ -1311,15 +1334,19 @@ try {
   await checkpoint(browser, '08-late-error-ignored');
 
   // List requests have independent error and retry lifecycles even though
-  // screenshots and notes now share the list-loading implementation.
+  // screenshots and notes now share the list-loading implementation. The
+  // synthetic failures below do not invalidate the app's warm cache; exercise
+  // the fresh-read error path in a new document using the existing fixture
+  // revision helper. Warm navigation and stale-response assertions above stay.
   failNextAlternateScreenshots = true;
   failNextAlternateNotes = true;
   const screenshotsBeforeFailure = counts.alternate_screenshots;
   const notesBeforeFailure = counts.alternate_notes;
-  await setMeetingHash(ALTERNATE_MEETING_ID);
+  await reloadMeetingFixture(ALTERNATE_MEETING_ID);
   await expectCurrentMeeting('Alternate pricing review', 'Quarterly launch review', meetingFixture.transcription.text);
   await waitCount('alternate_screenshots', screenshotsBeforeFailure + 1);
   await waitCount('alternate_notes', notesBeforeFailure + 1);
+  if (failNextAlternateScreenshots || failNextAlternateNotes) throw new Error('injected list errors were not consumed');
   await waitText(browser, ['Screenshots unavailable', 'Screenshot non disponibili'], 5000, true);
   await waitText(browser, ['Meeting notes unavailable', 'Note del meeting non disponibili'], 5000, true);
 
@@ -1358,7 +1385,7 @@ try {
   await setMeetingHash(MEETING_ID);
   await expectCurrentMeeting('Quarterly launch review', 'Alternate pricing review', alternateMeetingFixture.transcription.text);
   const alternateLoadsBeforeVisual = counts.alternate_meeting;
-  await setMeetingHash(ALTERNATE_MEETING_ID);
+  await reloadMeetingFixture(ALTERNATE_MEETING_ID);
   await waitCount('alternate_meeting', alternateLoadsBeforeVisual + 1);
   await expectCurrentMeeting('Alternate pricing review', 'Quarterly launch review', meetingFixture.transcription.text);
   await waitCount('alternate_screenshots', screenshotsBeforeFailure + 3);
@@ -1404,7 +1431,7 @@ try {
   if (counts.benchmark_start !== 0) {
     throw new Error('meeting speaker comparison started without user consent');
   }
-  await setMeetingHash(MEETING_ID);
+  await reloadMeetingFixture(MEETING_ID);
   await expectCurrentMeeting('Quarterly launch review', 'Alternate pricing review', alternateMeetingFixture.transcription.text);
   await browser.clickCss('#meeting-tab-transcript');
   const readableTranscript = await browser.execute(`
@@ -1832,7 +1859,7 @@ try {
   await browser.clickCss('[data-meeting-project-edit="true"]');
   await waitCount('metadata_projects_list', 1);
   const projectInput = await browser.execute(`
-    const input = document.querySelector('div.fixed.inset-0.z-50 form input');
+    const input = document.querySelector('[data-project-assignment] input');
     if (!input) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     setter.call(input, 'User Success');
@@ -1840,14 +1867,14 @@ try {
     return true;
   `);
   if (!projectInput) throw new Error('saved Meeting project editor not available');
-  await browser.clickCss('div.fixed.inset-0.z-50 form button[type="submit"]');
+  await browser.clickCss('[data-project-assignment] button[type="submit"]');
   await waitCount('metadata_project', 1);
   let projectShown = false;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     projectShown = await browser.execute(`
       const edit = document.querySelector('[data-meeting-project-edit="true"]');
       return Boolean(edit?.textContent?.includes('User Success') &&
-        !document.querySelector('div.fixed.inset-0.z-50 form'));
+        !document.querySelector('[data-project-assignment]'));
     `);
     if (projectShown) break;
     await sleep(100);
@@ -1867,7 +1894,7 @@ try {
   meetingFixture.analysis_runs = [meetingFixture.latest_analysis.meeting_brief];
   await setMeetingHash(ALTERNATE_MEETING_ID);
   await waitText(browser, ['Alternate pricing review'], 5000, true);
-  await setMeetingHash(MEETING_ID);
+  await reloadMeetingFixture(MEETING_ID);
   await waitText(browser, ['Quarterly launch review revised'], 5000, true);
   await browser.clickCss('#meeting-tab-analysis');
   await waitText(browser, ['Review speakers in these notes', 'Verifica gli speaker nelle note'], 5000, true);
@@ -1905,7 +1932,7 @@ try {
   }));
   await setMeetingHash(ALTERNATE_MEETING_ID);
   await waitText(browser, ['Alternate pricing review'], 5000, true);
-  await setMeetingHash(MEETING_ID);
+  await reloadMeetingFixture(MEETING_ID);
   await waitText(browser, ['Quarterly launch review revised'], 5000, true);
   await browser.clickCss('#meeting-tab-transcript');
   let longFirstPage = false;
@@ -1950,7 +1977,7 @@ try {
   }
   if (!lastPage) throw new Error('last page does not restrict the DOM to its five ASR turns');
   const searched = await browser.execute(`
-    const input = document.querySelector('#meeting-panel-transcript input[placeholder="Cerca nel testo..."]');
+    const input = document.querySelector('#meeting-panel-transcript input[data-transcript-search="true"]');
     if (!input) return false;
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     set.call(input, 'needle-4990');
@@ -2001,7 +2028,7 @@ try {
   meetingFixture.transcription.text = legacyPlainText;
   await setMeetingHash(ALTERNATE_MEETING_ID);
   await waitText(browser, ['Alternate pricing review'], 5000, true);
-  await setMeetingHash(MEETING_ID);
+  await reloadMeetingFixture(MEETING_ID);
   await waitText(browser, ['Quarterly launch review revised'], 5000, true);
   await browser.clickCss('#meeting-tab-transcript');
   await waitText(browser, [legacyPlainText], 5000, true);
@@ -2021,7 +2048,7 @@ try {
   meetingFixture.transcription.text = '';
   await setMeetingHash(ALTERNATE_MEETING_ID);
   await waitText(browser, ['Alternate pricing review'], 5000, true);
-  await setMeetingHash(MEETING_ID);
+  await reloadMeetingFixture(MEETING_ID);
   await waitText(browser, ['Quarterly launch review revised'], 5000, true);
   await browser.clickCss('#meeting-tab-transcript');
   await waitText(browser, [
@@ -2238,8 +2265,9 @@ try {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     restoredPendingSelf = await browser.execute(`
       const turn = document.querySelector('#meeting-panel-transcript [data-transcript-turn="conversation"]');
-      return Boolean(turn && (turn.textContent || '').includes('Voce da identificare') &&
-        (turn.textContent || '').includes('Verifica voce'));
+      const text = turn?.textContent || '';
+      return (text.includes('Voce da identificare') && text.includes('Verifica voce')) ||
+        (text.includes('Unidentified voice') && text.includes('Verify voice'));
     `);
     if (restoredPendingSelf) break;
     await sleep(100);

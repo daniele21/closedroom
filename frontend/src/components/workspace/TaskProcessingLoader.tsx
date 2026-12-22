@@ -10,6 +10,7 @@ export interface TaskProcessingLoaderProps {
   variant?: 'transcription' | 'analysis' | 'project';
   compact?: boolean;
   helperText?: string;
+  indeterminateStep?: boolean;
 }
 
 export interface TaskProcessingStep {
@@ -34,6 +35,7 @@ export function TaskProcessingLoader({
   variant = 'analysis',
   compact = false,
   helperText,
+  indeterminateStep = false,
 }: TaskProcessingLoaderProps) {
   const clampedProgress = typeof progress === 'number' ? Math.max(0, Math.min(100, progress)) : undefined;
   const safeActiveStep = Math.max(0, Math.min(activeStep, Math.max(steps.length - 1, 0)));
@@ -105,7 +107,7 @@ export function TaskProcessingLoader({
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-medium">{item.label}</span>
                       <span className="shrink-0 font-mono text-[10px]">
-                        {completed ? '100%' : active ? `${Math.round(stepProgress)}%` : '0%'}
+                        {completed ? '100%' : active ? (indeterminateStep ? '—' : `${Math.round(stepProgress)}%`) : '0%'}
                       </span>
                     </div>
                     {item.objective && (
@@ -117,8 +119,8 @@ export function TaskProcessingLoader({
                       <>
                         <div className="mt-2 h-1 overflow-hidden rounded-full bg-bg-surface">
                           <div
-                            className="primary-gradient-surface h-full rounded-full transition-all duration-300"
-                            style={{ width: `${stepProgress}%` }}
+                            className={indeterminateStep ? "meeting-progress-indeterminate" : "primary-gradient-surface h-full rounded-full transition-all duration-300"}
+                            style={indeterminateStep ? undefined : { width: `${stepProgress}%` }}
                           />
                         </div>
                         {item.eta && (
