@@ -1,7 +1,7 @@
 # ClosedRoom — UX/UI meeting-first redesign
 
-Status: ACTIVE — UX0/UX3/UX5 integrated; UX1 archive/project return, UX2 transcript/analysis batching, UX4 overlay controls+draft, UX6 truthful voice evidence and UX7 outcome choices integrated. Full redesign remains open. Owner: product/front-end. Target: dev.
-Resume identity: dev 5677426a97d3fd0be3010b49807a7d098b2f1012 (2026-11-13); refresh head/base/PRs before work.
+Status: ACTIVE — UX0/UX3/UX5 integrated; UX1 archive/project return, UX2 transcript/analysis batching, UX4 overlay controls+draft, UX6 truthful voice evidence and UX7 outcome choices integrated. V4 (#228) integrated; native proof pending. Owner: product/front-end. Target: dev.
+Refresh live head/base/PRs before work.
 
 ## Product outcome and boundaries
 
@@ -21,7 +21,7 @@ Axes: intended product PRODUCT_FEATURE; this plan-only edit PRODUCT_NONE. Delive
 
 ## Information architecture and approved flows
 
-Primary rail: **Riunioni**, **Progetti**, persistent **Nuovo meeting**. Utilities: Attività, Impostazioni. Opening a Meeting is contextual, not a third root destination. Back restores parent list, search, project selection, filter, scroll and focus.
+Primary rail: **Riunioni**, **Progetti**, persistent **Nuovo** (registration, audio import, transcript merge, file analysis, document results). Utilities: Attività, Impostazioni. Opening a Meeting is contextual, not a third root destination. Back restores parent list, search, project selection, filter, scroll and focus.
 
 - **Riunioni:** searchable local archive, recent rows at top, one Open action; status, date, project and duration visible. Empty/archived/filter states concise.
 - **Progetti:** project selection → meeting list directly under heading, same global Meeting identities; one time filter, search within project; insight digest/actions/risks below meetings only when present.
@@ -75,4 +75,4 @@ Use repository selector `python3 scripts/select_validation_profile.py --base <ba
 
 At convergence update design/ux-contract.json, affected docs/features.md or bounded feature owner, docs/current-state.md and executable tests; update design/brand-kit.json only if approved tokens change. Remove temporary workstream after durable truth and deferred release obligations are transferred.
 
-See [workspace reads](workspace-data-efficiency.md).
+See [workspace reads and final V4 integration evidence](workspace-data-efficiency.md).

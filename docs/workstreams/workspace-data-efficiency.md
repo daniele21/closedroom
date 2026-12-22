@@ -1,6 +1,6 @@
-# Demand-driven workspace reads (iteration, PR #228)
+# Demand-driven workspace reads (PR #228 integrated in dev)
 
-Status: active
+Status: active — implemented/integrated; representative native and latency follow-up remain
 Owner: workspace read projections, frontend query cache and performance evidence
 Read when: modifying how workspace data is loaded or retained
 
@@ -20,23 +20,9 @@ cache or new remote processing.
 | Resource pressure | Busy mode trims inactive retained payloads toward 12 MiB; oversized values may be used by a visible view but are not retained by LRU. Actual process/model memory is not bounded by the frontend estimate. |
 | Validation | Existing journeys plus focused delayed-response/prefetch/compact-meeting/cache mutation tests. Native Mac memory and capture/MLX pressure need representative measurement. |
 
-Synthetic Chromium 159, median of three interleaved measured runs after warmup,
-same 100-meeting corpus and fixture contract:
-
-| Measure | dev de0d180 | Candidate |
-| --- | ---: | ---: |
-| Initial catalog JSON | 24,620,112 B | 258,557 B |
-| Initial post-GC JS heap | 27.60 MiB | 4.61 MiB |
-| Library paging/search JSON | 121,199 B | 6,347 B |
-| Catalog requests across 100 navigation cycles | 22 | 12 |
-| Catalog JSON across 100 cycles | 270,821,232 B | 455,522 B |
-| Post-GC JS heap at cycle 100 | 53.64 MiB | 8.00 MiB |
-
-Both builds retained a little more heap over cycles (candidate 6.11 → 8.00 MiB
-from cycle 10 to 100), so this is not proof of a perfect plateau in full browser
-memory. Loopback fixture excludes actual SQLite, macOS WKWebView and model
-memory. Browser driver click-to-ready timings are noisy; report the dedicated
-paint timing separately rather than extrapolating latency from payload bytes.
+Historical Chromium fixture: initial JSON 24.62 → 0.26 MB; paging/search
+121,199 → 6,347 B. The corrected direct-static stress evidence below supersedes
+earlier per-locator heap measurements.
 
 Precise Chromium paint cross-check (`scripts/ux_flows/project_latency.py`, six
 interleaved measured pairs, medians):
@@ -177,8 +163,10 @@ large reduction in initial hydration; exact copies are not part of this probe.
 
 Final 32-slot retest: pre-indexed dev → candidate first marker 694 → 416 ms,
 search/wrap 113 → 187 ms, initial heap 7.37 → 5.06 MiB; after 180 pages
-9.65 → 8.13 MiB (9.62 without the page limit), 2.76 → 1.74 MB JSON.
-Median next page 75 → 101 ms, return to first 158 → 51 ms. Browser heap
-still grows; not native RSS or a plateau guarantee. Exact candidate: 34
-Playwright journeys + matrix, supplemental and eight cache groups pass.
-1,013 Python tests: same 2 failures and 24 errors as prior, 33 skips.
+9.65 → 8.13 MiB, 2.76 → 1.74 MB JSON; next page 75 → 101 ms. Native
+latency/footprint unknown; profile cold index/search before optimizing.
+
+## Integration evidence (2026-12-22)
+
+[Mac direct-static stress](https://github.com/daniele21/local-runner-infra/actions/runs/51110542522), two reversed pairs of 1,000 navigations, exact base de0d180 and V4 2835ca0: heap 50.95 → 5.31 MiB, aggregate Chromium RSS 848.24 → 736.84 MiB, fixture JSON 2.49 GB → 6.33 MB, catalog calls 202 → 47. DOM and listener counts stable. Earlier per-locator growth was a measurement artifact; RSS is summed browser RSS, not native WKWebView.
+[Mac audit](https://github.com/daniele21/local-runner-infra/actions/runs/51120037922): 36 Playwright IDs + matrix, six supplementary cases and cache tests, exact immutable ad-hoc bundle smoke PASS. [Exact Mac gate](https://github.com/daniele21/local-runner-infra/actions/runs/51120771126): 1,013 Python tests + nine FULL_MEDIA journeys PASS. Actual target-Mac capture and AI-contention suite blocked on permissions, not PASS; defer TCC/physical audio, native performance and MLX to RELEASE. No dev → main or app install.
