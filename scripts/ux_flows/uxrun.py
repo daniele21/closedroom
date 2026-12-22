@@ -1,5 +1,6 @@
 """One isolated Chromium context and synthetic service per UX scenario."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 from selectors import DefaultSelector, EVENT_READ
@@ -25,7 +26,7 @@ def _port(process):
 
 
 @contextmanager
-def fixture_page(browser, fixture, *, build=BUILD, release_failure=False):
+def fixture_page(browser, fixture, *, build=BUILD, release_failure=False, lang="en"):
     """Serve one build and synthetic API on a fresh isolated origin."""
     if not (build / "index.html").is_file():
         raise FileNotFoundError(f"Build frontend first or set UXBUILD ({build})")
@@ -53,10 +54,10 @@ def fixture_page(browser, fixture, *, build=BUILD, release_failure=False):
                                                  "capture_blocked": False, "default_model": "synthetic"})
                 return request.continue_()
 
-            page = browser.new_page(locale="en-US", viewport={"width": 1360, "height": 840})
+            page = browser.new_page(locale={"en": "en-US", "it": "it-IT"}[lang], viewport={"width": 1360, "height": 840})
             try:
                 page.set_default_timeout(7000)
-                page.add_init_script("localStorage.setItem('ui_lang','en')")
+                page.add_init_script(f"localStorage.setItem('ui_lang',{json.dumps(lang)})")
                 page.route("**/*", respond)
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -69,10 +70,10 @@ def fixture_page(browser, fixture, *, build=BUILD, release_failure=False):
             process.terminate()
 
 
-def run(number, fixture, route, case, description):
+def run(number, fixture, route, case, description, *, lang="en"):
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(executable_path=os.getenv("CHROME_BINARY"))
-        with fixture_page(browser, fixture, release_failure=number == 15) as (page, origin):
+        with fixture_page(browser, fixture, release_failure=number == 15, lang=lang) as (page, origin):
             page.goto(f"{origin}/{route}")
             case(page)
         browser.close()

@@ -101,7 +101,15 @@ def detected(page: Page) -> None:
     _back(page, "meetings")
 
 
+def _drag_affordance(page: Page, title: str) -> None:
+    grip = page.locator('[data-overlay-drag-region="true"]')
+    expect(grip).to_be_visible()
+    expect(grip).to_have_attribute("title", title)
+    expect(grip.locator("svg")).to_be_visible()
+
+
 def overlay(page: Page) -> None:
+    _drag_affordance(page, "Drag to move")
     page.get_by_role("button", name="Show details").click()
     page.locator('[data-display-selector="true"]').click()
     page.get_by_role("option").filter(has_text="Synthetic Display 1").click()
@@ -131,3 +139,5 @@ if __name__ == "__main__":
     run(11, "record_while_ai_busy", "#home", manual, "Cancel setup, wait for AI, stop and return")
     run(12, "detection", "#recording/auto/meeting-e2e-nonce-1234567890", detected, "Single notification claim and capture")
     run(13, "call_overlay_screenshot", "#overlay", overlay, "Screenshot, draft recovery and saved meeting")
+    run(38, "call_overlay_screenshot", "#overlay", lambda page: _drag_affordance(page, "Trascina per spostare"),
+        "Visible overlay drag handle and localized tooltip", lang="it")

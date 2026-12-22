@@ -19,6 +19,6 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(execute, SUITES))
     numbers = sorted(int(n) for _, ids in results for n in ids)
-    if any(code for code, _ in results) or numbers != [*range(1, 31), 33, 34, 35, 36, 37]:
+    if any(code for code, _ in results) or numbers != [*range(1, 31), 33, 34, 35, 36, 37, 38]:
         sys.exit(f"Failed or incomplete UX run. Passed IDs: {numbers}")
-    print("34 journeys and responsive matrix passed on synthetic data.")
+    print(f"{len(numbers)} journeys and responsive matrix passed on synthetic data.")
