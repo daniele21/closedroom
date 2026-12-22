@@ -36,7 +36,7 @@ uv pip install --python "$RUN_ROOT/venv/bin/python" \
 export HOME="$RUN_ROOT/home" XDG_CACHE_HOME="$RUN_ROOT/cache" TMPDIR="$RUN_ROOT/tmp"
 export CLOSEDROOM_DEV_PROFILE=1
 export PYTHONPATH="$PWD/src"
-export UVBUILD="$RUN_ROOT/candidate-build"
+export UXBUILD="$RUN_ROOT/candidate-build"
 for variant in base candidate; do
   (cd "$RUN_ROOT/$variant/frontend"; pnpm install --frozen-lockfile; pnpm exec vite build --outDir "$RUN_ROOT/$variant-build")
 done
@@ -44,9 +44,10 @@ done
 # not the user's installed application.
 pnpm --dir frontend install --frozen-lockfile
 python="$RUN_ROOT/venv/bin/python"
-"$python" scripts/ux_flows/run_all.py
-node scripts/ux_flows/query_cache.mjs
 # No concurrent benchmark suites; interleave exact dev and candidate samples.
 "$python" scripts/ux_flows/mac_runner_benchmark.py --baseline "$RUN_ROOT/base-build" \
   --repeats 3 --project-cycles 100 --page-cycles 180 --output "$RUN_ROOT/metrics.json"
+echo "MAC_BENCHMARK_MEASUREMENT_COMPLETE"
+"$python" scripts/ux_flows/run_all.py
+node scripts/ux_flows/query_cache.mjs
 echo "MAC_BENCHMARK_ONLY_PASS (separate from exact candidate source gate)"
