@@ -6,7 +6,10 @@ CANDIDATE=2835ca0dc9c870f98de8f3cf3da84145d2c8563f
 BASE=de0d1809e5f33c6dcc9a43895d81d336c4f2ba62
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]
 [[ "$(git rev-parse HEAD)" == "${SOURCE_SHA:?exact central source required}" ]]
-[[ "$(git rev-parse HEAD^)" == "$CANDIDATE" ]]
+# Central checkouts are shallow. Fetch only the immutable public candidate
+# object before comparing trees; no credentials or moving refs.
+GIT_TERMINAL_PROMPT=0 git fetch --no-tags --depth=1 https://github.com/daniele21/closedroom.git "$CANDIDATE"
+[[ "$(git rev-parse "$CANDIDATE^{tree}")" == 37d09e2529ec43db0ebcbb0e2f924e0315703fa8 ]]
 [[ "$(git diff --name-only "$CANDIDATE" HEAD)" == ".github/ci/local-test.sh" ]]
 [[ "$(git rev-parse HEAD:frontend)" == 6756bd6e521232853ea11a76cd4901ac6d4da6e5 ]]
 [[ "$(git rev-parse HEAD:src)" == dd5635448b65eb5b40bffea2574d3505614dee53 ]]
