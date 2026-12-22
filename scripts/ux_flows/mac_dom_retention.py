@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import psutil
+
 from playwright.sync_api import sync_playwright
 from uxrun import ROOT, BUILD, _port, fixture_page
 from project_benchmark import heap_mib
@@ -62,28 +64,42 @@ def served_page(browser, build):
             proc.terminate()
 
 
-def measure(page, session, cycle):
+def measure(page, session, browser_cdp, cycle):
     page.wait_for_timeout(250)
     heap = heap_mib(session)
+    pids = {item["id"] for item in browser_cdp.send("SystemInfo.getProcessInfo")["processInfo"] if item["id"] > 0}
+    resident = []
+    for pid in pids:
+        try:
+            resident.append(psutil.Process(pid).memory_info().rss)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    if not resident:
+        raise RuntimeError("Browser RSS unavailable")
+    traffic = page.evaluate("async () => await (await fetch('/__e2e/metrics')).json()")
     return {"cycle": cycle, "heap_mib": heap,
+            "chrome_rss_mib": round(sum(resident) / 2**20, 2),
+            "chrome_sampled": len(resident), "chrome_expected": len(pids),
+            "requests": sum(traffic["calls"].values()), "bytes": sum(traffic["bytes"].values()),
             "attached_elements": page.evaluate("document.querySelectorAll('*').length"),
             **session.send("Memory.getDOMCounters")}
 
 
-def sample(runtime, build, mode):
+def sample(runtime, build, mode, cycles):
     with runtime.chromium.launch(executable_path=os.environ["CHROME_BINARY"]) as browser:
+        browser_cdp = browser.new_browser_cdp_session()
         fixture = served_page(browser, build) if mode == "direct_static" else fixture_page(browser, "project_loading", build=build)
         with fixture as (page, origin):
             page.goto(origin + "/#home", wait_until="domcontentloaded")
             # Establish the same warm project state as the original stress test.
             page.evaluate(BLOCK, {"start": 0, "end": 0})
             session = page.context.new_cdp_session(page)
-            samples = [measure(page, session, 0)]
-            for start in range(1, 201, 50):
+            samples = [measure(page, session, browser_cdp, 0)]
+            for start in range(1, cycles + 1, 50):
                 page.evaluate(BLOCK, {"start": start, "end": start + 49})
-                samples.append(measure(page, session, start + 49))
+                samples.append(measure(page, session, browser_cdp, start + 49))
             page.wait_for_timeout(5000)
-            samples.append(measure(page, session, "settled"))
+            samples.append(measure(page, session, browser_cdp, "settled"))
             return samples
 
 
@@ -91,14 +107,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cycles", type=int, default=200)
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--mode", choices=("both", "direct_static", "direct_route"), default="both")
     args = parser.parse_args()
+    if args.cycles <= 0 or args.cycles % 50 or args.repeats < 1:
+        parser.error("Use positive cycles in multiples of 50 and at least one pair")
     builds = {"dev": args.baseline.resolve(), "candidate": BUILD}
     rows = []
-    for mode in ("direct_route", "direct_static"):
-        for key in (list(builds) if mode == "direct_route" else list(reversed(builds))):
-            with sync_playwright() as runtime:
-                row = {"variant": key, "mode": mode, "samples": sample(runtime, builds[key], mode)}
-            rows.append(row)
-            print("MAC_DOM_RETENTION", json.dumps(row), flush=True)
-            args.output.write_text(json.dumps(rows, indent=2))
+    modes = ("direct_route", "direct_static") if args.mode == "both" else (args.mode,)
+    for mode in modes:
+        for iteration in range(args.repeats):
+            order = list(builds) if iteration % 2 == 0 else list(reversed(builds))
+            for key in order:
+                with sync_playwright() as runtime:
+                    row = {"variant": key, "mode": mode, "pair": iteration + 1,
+                           "samples": sample(runtime, builds[key], mode, args.cycles)}
+                rows.append(row)
+                print("MAC_DOM_RETENTION", json.dumps(row), flush=True)
+                args.output.write_text(json.dumps(rows, indent=2))
     print("MAC_DOM_RETENTION_COMPLETE", flush=True)

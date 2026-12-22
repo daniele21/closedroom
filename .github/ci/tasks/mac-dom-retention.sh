@@ -46,5 +46,5 @@ pnpm --dir frontend install --frozen-lockfile
 python="$RUN_ROOT/venv/bin/python"
 # No concurrent benchmark suites; interleave exact dev and candidate samples.
 "$python" scripts/ux_flows/mac_dom_retention.py --baseline "$RUN_ROOT/base-build" \
-  --output "$RUN_ROOT/metrics.json"
+  --mode direct_static --cycles 1000 --repeats 2 --output "$RUN_ROOT/metrics.json"
 echo "MAC_BENCHMARK_ONLY_PASS (separate from exact candidate source gate)"
