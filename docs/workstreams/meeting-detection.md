@@ -4,7 +4,16 @@ Status: ACTIVE — integrated into `dev` with INTEGRATION/STRONG automated PASS;
 Target: `dev` via PR #108, squash `e712f175a27c39f1c1bb39f62e9322ebac9fb10f`
 Integrated source from `5f60eca1a5b5f3253dd175f5f200c656fb58cf22` on 2026-10-10.
 
-## Outcome and product shape
+## Candidate — local call signals
+
+Combine CoreAudio and IOKit for Teams (including mute when the assertion persists).
+Opt-in `meeting_browser_detection_enabled` allows generic Chromium WebRTC hints,
+including previews, never Meet attribution. No raw assertions retained.
+Run `python3 scripts/benchmark_meeting_detection.py` for synthetic checks.
+On Mac also probe with `--browser --expect-app WebRTC --require-on-off`.
+Check mute, playback and duplicate prompts in the packaged app.
+
+## Original outcome and product shape
 
 **User/job:** a person joining a call wants a discreet recording suggestion.
 **Outcome:** with content-free detection enabled by default for new installations (and reversible in Settings), the macOS menu-bar companion recognizes plausible active input use by a *supported* call app and offers a generic actionable macOS notification. **Record** requests the *existing* capture path; preparing is distinguished from actual recording, and the native overlay appears only on capture `ready`. **Not now** suppresses this call.

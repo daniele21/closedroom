@@ -193,7 +193,7 @@ function fixtureServer(port) {
         meeting_detection: {
           enabled: true, capability: 'supported', notifications: 'unknown',
           notification_available: true, notification_error: null,
-          active_apps: ['Microsoft Teams'],
+          active_apps: ['Microsoft Teams'], signal_source: 'coreaudio', power_available: true,
           active_input_processes: 2, unattributed_input_processes: 1,
           suggestion_active: true, notification_delivery: { state: "retry_exhausted", attempts: 3 },
         },
@@ -668,6 +668,17 @@ try {
     await waitText(browser, ['Microfono attivo: Microsoft Teams', 'Active microphone: Microsoft Teams'], 16000, true);
     await waitText(browser, ['Notifiche: unknown', 'Notifications: unknown'], 8000, true);
     await waitText(browser, ['Tentativi: 3', 'Attempts: 3'], 8000, true);
+    const toggle = 'input[aria-describedby="browser-detection-help"]';
+    for (const [expected, click] of [[false, true], [true, true], [false, false]]) {
+      const current = await browser.execute(`
+        const control = document.querySelector('${toggle}');
+        if (!control || control.disabled) return null;
+        const previous = control.checked;
+        if (previous === ${expected} && ${click}) control.click();
+        return previous;
+      `);
+      if (current !== expected) throw new Error('Browser detection must be opt-in and reversible');
+    }
     await checkpoint(browser, '05-detection-diagnostics');
     await browser.clickButton(['Apri Barra dei menu di macOS', 'Open macOS Menu Bar settings']);
     await browser.clickButton(['Impostazioni notifiche macOS', 'macOS notification settings']);

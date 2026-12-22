@@ -730,6 +730,8 @@ export interface MenuBarStatus {
     notification_available?: boolean;
     notification_error?: string | null;
     active_apps?: string[];
+    power_available?: boolean;
+    signal_source?: 'none' | 'coreaudio' | 'power' | 'both';
     active_input_processes?: number;
     unattributed_input_processes?: number;
   };
@@ -737,6 +739,7 @@ export interface MenuBarStatus {
 
 export interface Settings {
   meeting_detection_enabled?: boolean;
+  meeting_browser_detection_enabled?: boolean;
   transcriptions_dir: string;
   recordings_dir: string;
   /** Requested destination only. GCS is NOT enabled until the backend reports it as effective. */

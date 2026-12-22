@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from local_asr_server.asr_provider import VAD_GUIDED_DEFAULT, VAD_POST_FILTER_DEFAULT
 
@@ -168,6 +168,7 @@ class SettingsRequest(BaseModel):
     audio_auto_cleanup_enabled: Optional[bool] = None
     meeting_auto_analysis: Optional[bool] = None
     meeting_detection_enabled: Optional[bool] = None
+    meeting_browser_detection_enabled: Optional[StrictBool] = None
     meeting_default_pipeline: Optional[str] = None
     speaker_diarization_enabled: Optional[bool] = None
     speaker_diarization_engine: Optional[str] = None

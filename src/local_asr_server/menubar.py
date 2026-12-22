@@ -61,7 +61,8 @@ if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     # workers preload their own MLX runtime through build_assets/hooks/pyi_rth_mlx.py.
 
 from local_asr_server.window import ClosedRoomWindowManager
-from local_asr_server.meeting_detection import CoreAudioInputObserver, MeetingSuggestionPolicy, SUPPORTED_APPS
+from local_asr_server.meeting_detection import MeetingSuggestionPolicy, SUPPORTED_APPS
+from local_asr_server.meeting_signals import MeetingSignalObserver
 from local_asr_server.macos_meeting_notifications import MeetingNotificationCenter, needs_initial_notification_consent
 from local_asr_server.app_identity import get_app_identity
 from local_asr_server.paths import get_brand_asset_path, is_development_profile, is_bundled
@@ -345,8 +346,8 @@ class ClosedRoomApp(rumps.App):
         # Initialize the window manager
         self.window_manager = ClosedRoomWindowManager(self.app_url)
 
-        # Meeting suggestions are local and disabled until the user opts in.
-        self._meeting_observer = CoreAudioInputObserver()
+        # Browser hints require explicit consent, separately from native suggestions.
+        self._meeting_observer = MeetingSignalObserver()
         self._meeting_policy = MeetingSuggestionPolicy()
         self._meeting_notifications = MeetingNotificationCenter(self._on_meeting_notification)
         self._meeting_notifications.start()  # delegate installed at app launch
@@ -707,6 +708,8 @@ class ClosedRoomApp(rumps.App):
         return {
             "enabled": load_settings().get("meeting_detection_enabled") is True,
             "capability": self._meeting_capability,
+            "power_available": bool(self._meeting_observation and self._meeting_observation.power_available),
+            "signal_source": self._meeting_observation.signal_source if self._meeting_observation else "none",
             "reason": self._meeting_observation.reason if self._meeting_observation else "",
             "notification_delivery": self._meeting_policy.notification_status(self._meeting_suggested_id),
             "suggestion_active": self._meeting_suggested_id is not None,
@@ -740,7 +743,8 @@ class ClosedRoomApp(rumps.App):
 
     def _refresh_meeting_detection(self, server_status: str) -> None:
         from local_asr_server.settings import load_settings
-        if load_settings().get("meeting_detection_enabled") is not True:
+        settings = load_settings()
+        if settings.get("meeting_detection_enabled") is not True:
             self._meeting_policy.reset()
             self._meeting_capability = "disabled"
             self._meeting_observation = None
@@ -757,12 +761,16 @@ class ClosedRoomApp(rumps.App):
             # never gives ClosedRoom permission to show a native banner.
             self._meeting_notification_permission_prompted = True
             self._meeting_notifications.request_authorization()
-        observation = self._meeting_observer.scan()
+        browser_enabled = settings.get("meeting_browser_detection_enabled") is True
+        if not browser_enabled:
+            self._meeting_policy.forget_browser()
+        observation = self._meeting_observer.scan(browser_enabled=browser_enabled)
         self._meeting_capability = observation.capability
         self._meeting_observation = observation
         if server_status == "unavailable":
-            # Keep local diagnostic visibility, but never offer a new recording
-            # until the canonical capture server can accept the action.
+            # A disabled browser offer must disappear even during an API outage.
+            if self._meeting_suggested_id and self._meeting_policy.active_candidate(self._meeting_suggested_id) is None:
+                self._clear_meeting_suggestion()
             return
         with self._meeting_intent_lock:
             pending = any(
@@ -774,6 +782,7 @@ class ClosedRoomApp(rumps.App):
         candidates = self._meeting_policy.observe(observation, enabled=True, busy=busy)
         if self._meeting_suggested_id and (
             busy or self._meeting_policy.active_candidate(self._meeting_suggested_id) is None
+            or (candidates and candidates[0].candidate_id != self._meeting_suggested_id)
         ):
             self._clear_meeting_suggestion()
         if pending and server_status != "recording":
@@ -784,16 +793,18 @@ class ClosedRoomApp(rumps.App):
             if self._meeting_suggested_id is not None:
                 break
             self._meeting_suggested_id = candidate.candidate_id
-            label = SUPPORTED_APPS[candidate.bundle_id]
-            self._detected_meeting_item.title = f"Registra chiamata {label}"
             self._detected_meeting_item.set_callback(
                 lambda _, cid=candidate.candidate_id: self._meeting_notification_action(cid, "record")
             )
         # Notification delivery can fail asynchronously or remain unauthorized.
         # Keep the menu-bar action, and retry only bounded OS submissions.
-        if self._meeting_suggested_id and self._meeting_notifications.authorization == "authorized":
+        if self._meeting_suggested_id:
             current = self._meeting_policy.active_candidate(self._meeting_suggested_id)
-            if current is not None and current.bundle_id in observation.active_bundle_ids:
+            if current is None:
+                self._clear_meeting_suggestion()
+                return
+            self._detected_meeting_item.title = f"Registra chiamata {SUPPORTED_APPS[current.bundle_id]}"
+            if self._meeting_notifications.authorization == "authorized" and current.bundle_id in observation.active_bundle_ids:
                 attempt = self._meeting_policy.begin_notification(current.candidate_id)
                 if attempt is not None:
                     def on_result(accepted: bool, cid=current.candidate_id, seq=attempt) -> None:
@@ -814,7 +825,8 @@ class ClosedRoomApp(rumps.App):
 
     def _meeting_notification_action(self, candidate_id: str, action: str) -> None:
         from local_asr_server.settings import load_settings
-        if load_settings().get("meeting_detection_enabled") is not True:
+        settings = load_settings()
+        if settings.get("meeting_detection_enabled") is not True:
             return
         if candidate_id != self._meeting_suggested_id:
             return  # an older notification cannot consume a newer call
@@ -824,7 +836,9 @@ class ClosedRoomApp(rumps.App):
             candidate = self._meeting_policy.active_candidate(candidate_id)
             if candidate is None:
                 return
-            observation = self._meeting_observer.scan()
+            observation = self._meeting_observer.scan(
+                browser_enabled=settings.get("meeting_browser_detection_enabled") is True,
+            )
             if observation.capability != "supported" or candidate.bundle_id not in observation.active_bundle_ids:
                 self._meeting_policy.resolve_action(candidate_id, "ignore")
                 self._clear_meeting_suggestion()
@@ -944,7 +958,7 @@ class ClosedRoomApp(rumps.App):
             self._set_status_icon("error")
             self._update_status_item("ClosedRoom non disponibile")
             self._set_recording_actions(recording=False, available=False)
-            # Detection is local CoreAudio observation: don't stop it merely
+            # Detection uses local signals: don't stop it merely
             # because the loopback API is temporarily restarting.
             self._refresh_meeting_detection("unavailable")
             return
