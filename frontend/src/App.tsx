@@ -1,3 +1,4 @@
+import { PrivacyCenter } from './components/workspace/PrivacyCenter';
 import { useActivities } from './hooks/useActivities';
 import { lazy, Suspense, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
@@ -530,6 +531,7 @@ function MainApp() {
           )}
 
           <div className="more-menu-container workspace-utility-wrap">
+            {!isDemoActive && <PrivacyCenter onSettings={activePage === 'settings' || activePage === 'recording' ? undefined : () => navigateTo('settings')} />}
             <button
               type="button"
               data-tour="utility-activities"

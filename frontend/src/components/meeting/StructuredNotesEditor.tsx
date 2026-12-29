@@ -247,6 +247,7 @@ export function StructuredNotesEditor({
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const sectionId = useId();
   const sourceRunId = structuredSourceRunId(run);
 
   const generated = result?.generated || {};
@@ -427,9 +428,9 @@ export function StructuredNotesEditor({
                   <p className="min-w-0 flex-1 text-sm font-medium leading-relaxed text-text-primary">{item.text}</p>
                   <EvidenceBasis basis={sourceItem.evidence_basis || item.evidence_basis} lang={lang} />
                 </div>
-                {kind === 'action' && (item.owner || item.due || item.status) && (
+                {kind === 'action' && (
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-muted">
-                    {item.owner && <span><strong className="text-text-secondary">{lang === 'it' ? 'Responsabile' : 'Owner'}:</strong> {item.owner}</span>}
+                    <span><strong className="text-text-secondary">{lang === 'it' ? 'Responsabile' : 'Owner'}:</strong> {item.owner?.trim() || (lang === 'it' ? 'Non indicato' : 'Not specified')}</span>
                     {item.due && <span><strong className="text-text-secondary">{lang === 'it' ? 'Scadenza' : 'Due'}:</strong> {item.due}</span>}
                     {item.status && <span><strong className="text-text-secondary">{lang === 'it' ? 'Stato' : 'Status'}:</strong> {item.status}</span>}
                   </div>
@@ -480,17 +481,41 @@ export function StructuredNotesEditor({
   const decisions = effective.decisions || generated.decisions || [];
   const risks = effective.risks || generated.risks || [];
   const showSummary = analysisType === 'meeting_brief';
-  const showActions = analysisType === 'meeting_brief' || analysisType === 'action_items';
-  const showDecisions = analysisType === 'meeting_brief' || analysisType === 'decisions';
-  const showRisks = analysisType === 'meeting_brief' || analysisType === 'risks_blockers';
+  const outcomes = [
+    { key: 'actions', label: lang === 'it' ? 'Azioni' : 'Actions', count: actions.length },
+    { key: 'decisions', label: lang === 'it' ? 'Decisioni' : 'Decisions', count: decisions.length },
+    { key: 'risks', label: lang === 'it' ? 'Rischi' : 'Risks', count: risks.length },
+  ].filter(({ count }) => count > 0);
+  const showActions = (showSummary && actions.length > 0) || analysisType === 'action_items';
+  const showDecisions = (showSummary && decisions.length > 0) || analysisType === 'decisions';
+  const showRisks = (showSummary && risks.length > 0) || analysisType === 'risks_blockers';
   const missingConflicts = conflicts.filter((conflict) => (
     conflict.reason === 'item_missing'
-    && ((conflict.item_kind === 'action' && showActions) || (conflict.item_kind === 'decision' && showDecisions))
+    && (showSummary || (conflict.item_kind === 'action' && showActions) || (conflict.item_kind === 'decision' && showDecisions))
   ));
 
   return (
     <div className="flex flex-col gap-5" data-structured-notes="v2">
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-muted">
+        {showSummary && outcomes.length > 0 && (
+          <nav className="flex flex-wrap gap-1" aria-label={lang === 'it' ? 'Vai ai risultati' : 'Jump to outcomes'}>
+            {outcomes.map(({ key, label, count }) => (
+              <button
+                key={key}
+                type="button"
+                aria-controls={`${sectionId}-${key}`}
+                onClick={() => {
+                  const target = document.getElementById(`${sectionId}-${key}`);
+                  target?.focus({ preventScroll: true });
+                  target?.scrollIntoView({ block: 'start' });
+                }}
+                className="rounded-lg border border-border-subtle bg-bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-bg-hover focus-visible:outline-border-focus"
+              >
+                {label} · {count}
+              </button>
+            ))}
+          </nav>
+        )}
         {typeof result.revision?.number === 'number' && (
           <Badge variant="idle">{lang === 'it' ? `Revisione ${result.revision.number}` : `Revision ${result.revision.number}`}</Badge>
         )}
@@ -499,7 +524,9 @@ export function StructuredNotesEditor({
             {lang === 'it' ? `${conflicts.length} conflitto${conflicts.length === 1 ? '' : 'i'}` : `${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}`}
           </Badge>
         )}
-        <span>{lang === 'it' ? 'Le fonti aprono il punto esatto della registrazione.' : 'Evidence opens the exact point in the recording.'}</span>
+        {showSummary && !outcomes.length && !conflicts.length && (
+          <span>{lang === 'it' ? 'Nessuna azione, decisione o rischio identificato.' : 'No actions, decisions or risks identified.'}</span>
+        )}
       </div>
 
       {error && (
@@ -532,7 +559,7 @@ export function StructuredNotesEditor({
       <div className={showActions && showDecisions ? 'grid gap-5 xl:grid-cols-2' : 'contents'}>
         {showDecisions && (
           <section className="min-w-0">
-            <h4 className="mb-2 text-sm font-semibold text-text-primary">
+            <h4 id={`${sectionId}-decisions`} tabIndex={-1} className="scroll-mt-12 rounded focus-visible:outline-border-focus mb-2 text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Decisioni' : 'Decisions'} · {decisions.length}
             </h4>
             <div className="flex flex-col gap-2">
@@ -547,7 +574,7 @@ export function StructuredNotesEditor({
 
         {showActions && (
           <section className="min-w-0">
-            <h4 className="mb-2 text-sm font-semibold text-text-primary">
+            <h4 id={`${sectionId}-actions`} tabIndex={-1} className="scroll-mt-12 rounded focus-visible:outline-border-focus mb-2 text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Azioni' : 'Actions'} · {actions.length}
             </h4>
             <div className="flex flex-col gap-2">
@@ -630,7 +657,7 @@ export function StructuredNotesEditor({
 
       {showRisks && (
         <section>
-          <h4 className="mb-2 text-sm font-semibold text-text-primary">
+          <h4 id={`${sectionId}-risks`} tabIndex={-1} className="scroll-mt-12 rounded focus-visible:outline-border-focus mb-2 text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Rischi e blocchi' : 'Risks and blockers'}
           </h4>
           <div className="flex flex-col gap-2">

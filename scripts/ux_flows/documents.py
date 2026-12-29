@@ -19,8 +19,9 @@ def empty_home(page):
 
 
 def empty_range(page):
-    period = page.locator('[aria-controls=dashboard-period-menu]')
+    period = page.get_by_role('button', name='Period:')
     period.click()
+    expect(period).to_have_attribute('aria-controls', 'dashboard-period-menu')
     page.locator('#dashboard-period-menu button').nth(3).click()
     start, end = page.get_by_label('Start date'), page.get_by_label('End date')
     start.fill('2001-02-01')

@@ -16,12 +16,17 @@ BUILD = Path(os.environ.get("UXBUILD", ROOT / "src/local_asr_server/static")).re
 def _port(process):
     with DefaultSelector() as selector:
         selector.register(process.stdout, EVENT_READ)
+        # A buffered readline can consume both a diagnostic and UX_PORT, leaving
+        # the file descriptor silent while the fixture waits for its client.
+        pending = b""
         while selector.select(timeout=15):
-            line = process.stdout.readline()
-            if not line:
+            chunk = os.read(process.stdout.fileno(), 4096)
+            if not chunk:
                 break
-            if line.startswith("UX_PORT="):
-                return int(line.split("=")[1])
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                if line.startswith(b"UX_PORT="):
+                    return int(line.split(b"=", 1)[1])
     raise RuntimeError("Synthetic service did not start")
 
 

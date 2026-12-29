@@ -65,6 +65,78 @@ def notes(page):
     expect(page.locator("#meeting-tab-transcript")).to_have_attribute("aria-selected", "true")
 
 
+def privacy_center(page):
+    calls = []
+
+    def respond(route):
+        calls.append(route.request.method)
+        if len(calls) == 1:
+            return route.fulfill(status=503, json={"detail": "Temporary failure"})
+        if len(calls) == 2:
+            return route.fulfill(json=dict(storage_preference="gcs", storage_effective_mode="local",
+                                           storage_capability="preparation_only", asr_provider="speechmatics",
+                                           llm_provider="gemini", recordings_dir="/private/example",
+                                           transcriptions_dir="/private/text"))
+        return route.fulfill(json={})
+
+    page.set_viewport_size(dict(width=640, height=480))
+    page.route("**/v1/settings", respond)
+    trigger = page.locator("[data-privacy-center]")
+    expect(trigger).to_be_visible()
+    assert not calls
+    trigger.click()
+    dialog = page.get_by_role("dialog", name="Privacy center")
+    expect(dialog).to_contain_text("Could not verify")
+    expect(dialog).not_to_contain_text("On this Mac")
+    dialog.get_by_role("button", name="Retry").click()
+    expect(dialog).to_contain_text("Automatic uploads are inactive")
+    expect(dialog.locator("[data-external-processing]")).to_contain_text("Speechmatics")
+    expect(dialog.locator("[data-external-processing]")).to_contain_text("Gemini")
+    path = dialog.get_by_text("/private/example", exact=True)
+    expect(path).to_be_hidden()
+    dialog.locator("summary").click()
+    expect(path).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    trigger.click()
+    expect(dialog).to_contain_text("Unverified")
+    expect(dialog).not_to_contain_text("On this Mac")
+    expect(dialog.locator("[data-external-processing]")).to_have_count(0)
+    assert calls == ["GET"] * 3
+
+
+def meeting_consent(page):
+    posts = []
+    providers = dict(asr_provider="speechmatics", llm_provider="gemini")
+    page.route("**/v1/settings", lambda route: route.fulfill(json=providers))
+    page.on("request", lambda request: posts.append(request.url) if request.method == "POST"
+            and request.url.endswith(("/prepare", "/transcription-jobs")) else None)
+    prepare = page.get_by_role("button", name="Transcribe and summarize", exact=True)
+    prepare.click()
+    dialog = page.get_by_role("dialog", name="Use cloud processing for this meeting?")
+    expect(dialog).to_contain_text("Speechmatics")
+    expect(dialog).to_contain_text("Gemini")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(prepare).to_be_enabled()
+    assert not posts
+    prepare.click()
+    expect(dialog).to_be_visible()
+    providers["llm_provider"] = "mock"
+    dialog.get_by_role("button", name="Continue with cloud").click()
+    expect(page.get_by_text("Providers changed. Review and retry.").first).to_be_visible()
+    assert not posts
+    page.reload()
+    page.get_by_role("button", name="Transcribe call", exact=True).first.click()
+    expect(dialog).to_contain_text("Speechmatics")
+    expect(dialog).not_to_contain_text("Gemini")
+    with page.expect_request("**/transcription-jobs") as request:
+        dialog.get_by_role("button", name="Continue with cloud").click()
+    assert request.value.post_data_json["asr_provider"] == "speechmatics"
+    assert len(posts) == 1
+
+
 if __name__ == "__main__":
     run(39, "workspace_coherence", "#settings", privacy, "Provider disclosure and semantic contrast")
     run(40, "saved_meeting", "#meeting/e2e-meeting", notes, "Review structured evidence from keyboard")
+    run(47, "workspace_coherence", "#home", privacy_center, "On-demand privacy, retry, missing settings and cloud defaults")
+    run(48, "meeting_preparation", "#meeting/e2e-prepare-meeting", meeting_consent, "Cancel, provider change and explicit cloud transcription")

@@ -204,6 +204,13 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
         detail: recorder.progressText || (lang === 'it' ? 'Controlla il problema e riprova.' : 'Check the issue and try again.'),
       };
     }
+    if (recorder.isVerifying) {
+      return {
+        tone: 'working',
+        title: lang === 'it' ? 'Verifica audio' : 'Checking audio',
+        detail: lang === 'it' ? 'Controllo le sorgenti disponibili.' : 'Checking available sources.',
+      };
+    }
     if (readyToRecord) {
       return {
         tone: 'ready',
@@ -235,6 +242,13 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           : 'Choose a local folder or retry loading settings.',
       };
     }
+    if (!nativeCaptureChecked) {
+      return {
+        tone: 'working',
+        title: lang === 'it' ? 'Sorgenti audio da verificare' : 'Audio sources not yet verified',
+        detail: lang === 'it' ? 'Se la verifica non si completa, riprova.' : 'Retry if the check does not finish.',
+      };
+    }
     if (nativeCaptureReady && (!micReady || !computerReady)) {
       return {
         tone: 'blocked',
@@ -250,8 +264,8 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
       tone: 'blocked',
       title: lang === 'it' ? 'Configurazione audio da completare' : 'Audio setup needs attention',
       detail: lang === 'it'
-        ? 'ClosedRoom non riesce a usare automaticamente l’audio. Apri Recupero audio per scegliere una sorgente.'
-        : 'ClosedRoom could not configure audio automatically. Open Audio recovery to choose a source.',
+        ? 'ClosedRoom non riesce a usare automaticamente l’audio. Apri Sorgente microfono per scegliere un dispositivo.'
+        : 'ClosedRoom could not configure audio automatically. Open Microphone source to choose a device.',
     };
   })();
 
@@ -352,6 +366,12 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               <div className="min-w-0">
                 <p className="text-base font-semibold text-text-primary">{statusSummary.title}</p>
                 <p className="mt-0.5 text-sm leading-relaxed text-text-secondary">{statusSummary.detail}</p>
+                {visualWindowId && (
+                  <p data-screen-context-selected className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[color:var(--cr-source)]">
+                    <Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {lang === 'it' ? 'Acquisizione periodica dello schermo selezionata' : 'Periodic screen capture selected'}
+                  </p>
+                )}
                 {permissionError && <p className="mt-2 text-xs text-danger">{permissionError}</p>}
                 {recorder.fallbackNotice && <p className="mt-2 text-xs text-warning">{recorder.fallbackNotice}</p>}
               </div>
@@ -368,10 +388,16 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
                 {lang === 'it' ? 'Riprova' : 'Retry'}
               </Button>
             )}
-            {!recordingFlowLocked && !storageReady && !settingsLoadError && (
+            {!recordingFlowLocked && settingsLoaded && !storageReady && !settingsLoadError && (
               <Button type="button" size="sm" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving} className="shrink-0">
                 <FolderOpen className="h-4 w-4" />
                 {t('settings.btnBrowse')}
+              </Button>
+            )}
+            {!recordingFlowLocked && !nativeCaptureChecked && !readyToRecord && storageReady && (
+              <Button type="button" size="sm" variant="secondary" onClick={() => recorder.verifyAudioSetup()} isLoading={recorder.isVerifying} className="shrink-0">
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                {lang === 'it' ? 'Riprova verifica audio' : 'Retry audio check'}
               </Button>
             )}
             {!recordingFlowLocked && !nativeCaptureReady && nativeCaptureChecked && !readyToRecord && storageReady && (
@@ -383,7 +409,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           </div>
         </section>
 
-        {!storageReady && !recordingFlowLocked && (
+        {settingsLoaded && !storageReady && !recordingFlowLocked && (
           <section className="rounded-xl border border-border-subtle bg-bg-surface/30 p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1">
@@ -398,10 +424,12 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
                 />
               </div>
               <div className="flex gap-2">
-                <Button type="button" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving}>
-                  <FolderOpen className="h-4 w-4" />
-                  {t('settings.btnBrowse')}
-                </Button>
+                {settingsLoadError && (
+                  <Button type="button" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving}>
+                    <FolderOpen className="h-4 w-4" />
+                    {t('settings.btnBrowse')}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="secondary"
@@ -423,15 +451,19 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-text-muted">{t('recording.statusRecording')}</p>
               <p className="mt-1 font-mono text-4xl font-bold tabular-nums text-text-primary">{recorder.timer}</p>
             </div>
-            <div className="grid min-w-0 grid-cols-2 gap-2 text-xs sm:min-w-[240px]">
-              <div className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
-                <span className="block text-text-muted">{lang === 'it' ? 'Microfono' : 'Microphone'}</span>
-                <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelMic}</strong>
-              </div>
-              <div className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
-                <span className="block text-text-muted">Computer</span>
-                <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelSystem}</strong>
-              </div>
+            <div data-recording-signals className="flex min-w-0 gap-2 text-xs sm:min-w-[220px]">
+              {sourceMode !== 'pc_only' && (
+                <div className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
+                  <span className="block text-text-muted">{lang === 'it' ? 'Microfono' : 'Microphone'}</span>
+                  <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelMic}</strong>
+                </div>
+              )}
+              {sourceMode !== 'mic_only' && (
+                <div className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
+                  <span className="block text-text-muted">Computer</span>
+                  <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelSystem}</strong>
+                </div>
+              )}
             </div>
           </div>
           {recorder.isRecording && <AudioSourceWarning health={recorder.audioSourceHealth} mode={sourceMode} />}
@@ -540,7 +572,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               type="button"
               onClick={toggleScreenContext}
               aria-expanded={showScreenContext}
-              aria-controls="new-meeting-screen-context"
+              aria-controls={showScreenContext ? 'new-meeting-screen-context' : undefined}
               className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
             >
               <span className="inline-flex min-w-0 items-center gap-2">
@@ -598,7 +630,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               type="button"
               onClick={() => setShowAudioRecovery((open) => !open)}
               aria-expanded={showAudioRecovery}
-              aria-controls="new-meeting-audio-recovery"
+              aria-controls={showAudioRecovery ? 'new-meeting-audio-recovery' : undefined}
               className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
             >
               <span className="inline-flex items-center gap-2">
@@ -654,7 +686,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
             type="button"
             onClick={() => setShowDiagnostics((open) => !open)}
             aria-expanded={showDiagnostics}
-            aria-controls="new-meeting-diagnostics"
+            aria-controls={showDiagnostics ? 'new-meeting-diagnostics' : undefined}
             className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
           >
             <span className="inline-flex items-center gap-2">

@@ -61,6 +61,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saveAction, setSaveAction] = useState<'stay' | 'return' | null>(null);
   const saving = saveAction !== null;
@@ -70,7 +71,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const [transcriptionsDir, setTranscriptionsDir] = useState('');
   const [audioRetentionDays, setAudioRetentionDays] = useState<7 | 14 | 30>(14);
   const [storagePreference, setStoragePreference] = useState<'local' | 'gcs'>('local');
-  const [storageEffectiveMode, setStorageEffectiveMode] = useState<'local' | 'gcs'>('local');
+  const [storageEffectiveMode, setStorageEffectiveMode] = useState<'local' | 'gcs'>();
   const [gcsProjectId, setGcsProjectId] = useState('');
   const [gcsBucketName, setGcsBucketName] = useState('');
   const [gcsRegion, setGcsRegion] = useState('europe-west8');
@@ -212,6 +213,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const loadSettings = async () => {
     try {
       setLoading(true);
+      setLoadFailed(false);
       const settings = await ApiClient.getSettings();
       const asr = asrConfigFromSettings(settings);
       const llm = llmConfigFromSettings(settings);
@@ -219,7 +221,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
       setRecordingsDir(settings.recordings_dir || '');
       setTranscriptionsDir(settings.transcriptions_dir || '');
       setStoragePreference(settings.storage_preference === 'gcs' ? 'gcs' : 'local');
-      setStorageEffectiveMode(settings.storage_effective_mode === 'gcs' ? 'gcs' : 'local');
+      setStorageEffectiveMode(settings.storage_effective_mode);
       setGcsProjectId(settings.gcs_project_id || '');
       setGcsBucketName(settings.gcs_bucket_name || '');
       setGcsRegion(settings.gcs_region || 'europe-west8');
@@ -284,6 +286,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         version: '1.0.0',
       });
     } catch (err: any) {
+      setLoadFailed(true);
       showToast(err.message || (lang === 'it' ? 'Errore nel caricamento delle impostazioni' : 'Failed to load settings'), 'error');
     } finally {
       setLoading(false);
@@ -414,6 +417,14 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
     );
   }
 
+  if (loadFailed) return (
+    <div role="alert" className="flex flex-col items-start gap-3 p-6">
+      <p>{lang === 'it' ? 'Impossibile verificare le impostazioni.' : 'Unable to verify settings.'}</p>
+      <Button onClick={() => void loadSettings()}>{lang === 'it' ? 'Riprova' : 'Retry'}</Button>
+      <Button variant="ghost" onClick={onReturn}>{lang === 'it' ? 'Indietro' : 'Back'}</Button>
+    </div>
+  );
+
   const localProvider = isLocalLlmProvider(llmProvider);
   const asrLocation = asrProvider === 'local'
     ? (lang === 'it' ? 'Sul Mac' : 'On this Mac')
@@ -524,7 +535,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           </fieldset>
           <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-bg-surface p-3" data-storage-effective-mode={storageEffectiveMode}>
             <Badge variant={storageEffectiveMode === 'local' ? 'success' : 'info'}>
-              {storageEffectiveMode === 'local'
+              {!storageEffectiveMode ? (lang === 'it' ? 'Archivio da verificare' : 'Storage unverified') : storageEffectiveMode === 'local'
                 ? (lang === 'it' ? 'Attivo ora: Solo Mac' : 'Active now: On this Mac')
                 : (lang === 'it' ? 'Attivo ora: Google Cloud Storage' : 'Active now: Google Cloud Storage')}
             </Badge>

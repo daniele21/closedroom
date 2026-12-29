@@ -1,3 +1,4 @@
+import { useMeetingPrivacy } from '../components/meeting/useMeetingPrivacy';
 import { useMeetingPlayback } from '../hooks/useMeetingPlayback';
 import { useTurnContexts, type PagedTranscript } from '../components/transcription/useTurnQueries';
 import type { TranscriptJump } from '../components/transcription/useTranscriptJump';
@@ -7,7 +8,6 @@ import {
   Archive,
   ArrowLeft,
   ChevronDown,
-  CheckCircle2,
   FileText,
   History,
   Info,
@@ -82,9 +82,11 @@ function runMarkdown(run: AnalysisRun): string {
   return run.result_markdown || run.result?.markdown || '';
 }
 
-function analysisLabel(type: string): string {
-  return ANALYSIS_TYPE_LABELS[type] || type;
-}
+const italianAnalysisLabels: Record<string, string> = {
+  meeting_brief: 'Sintesi', action_items: 'Azioni', decisions: 'Decisioni',
+  risks_blockers: 'Rischi', meeting_minutes: 'Verbale', open_questions: 'Domande',
+  project_update: 'Progetto', custom_question: 'Domanda personalizzata',
+};
 
 function meetingStatusLabel(status: string, lang: string): string {
   const labels: Record<string, { it: string; en: string }> = {
@@ -214,6 +216,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [editedTitle, setEditedTitle] = useState('');
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [existingProjects, setExistingProjects] = useState<string[]>([]);
+  const privacy = useMeetingPrivacy(recordingId);
   const currentRecordingIdRef = useRef(recordingId);
   useEffect(() => {
     currentRecordingIdRef.current = recordingId;
@@ -234,6 +237,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [momentAskError, setMomentAskError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!meeting);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const analysisLabel = (type: string) =>
+    (lang === 'it' ? italianAnalysisLabels[type] : ANALYSIS_TYPE_LABELS[type]) || type;
   const [selectedAnalysisType, setSelectedAnalysisType] = useState(() =>
     meeting?.latest_analysis?.meeting_brief ? 'meeting_brief'
       : Object.keys(meeting?.latest_analysis || {})[0] || 'meeting_brief',
@@ -973,7 +978,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setBusyAction('transcription');
     setError(null);
     try {
+      const providers = await privacy.check('transcribe');
+      if (!providers) return;
       await ApiClient.createTranscriptionJob(meeting.id, {
+        asr_provider: providers.asr,
         visual_intelligence_enabled: false,
       });
       await load();
@@ -992,6 +1000,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       const requestedIncludeScreenshots = canResumePreparation
         ? latestPreparation?.result?.include_screenshots !== false
         : includeScreenshots;
+      if (!await privacy.check('prepare')) return;
       await prepareMeetingNotes(meeting.id, requestedIncludeScreenshots);
       await load();
     } catch (err: any) {
@@ -1025,11 +1034,14 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     if (demoMode || isBusy) return;
     setBusyAction(pipelineId);
     try {
+      const provider = selection.llm_provider || (await privacy.check('analyze'))?.llm;
+      if (!provider) return;
       await ApiClient.createAnalysisPipeline({
         recording_id: meeting.id,
         transcription_id: meeting.transcription?.id,
         pipeline_id: pipelineId,
         ...selection,
+        llm_provider: provider,
       });
       window.setTimeout(load, 700);
     } catch (err: any) {
@@ -1135,8 +1147,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const title = meeting.recording.title || `Meeting ${meeting.id.slice(0, 8)}`;
   const analysisTypes = Array.from(new Set([
     ...ANALYSIS_TYPE_ORDER,
-    ...meeting.analysis_runs.map((run) => run.analysis_type),
-  ])).filter((type) => type !== 'custom_question' || meeting.latest_analysis[type]);
+    ...Object.keys(meeting.latest_analysis || {}),
+  ])).filter((type) => meeting.latest_analysis?.[type]);
   const selectedRun = meeting.latest_analysis?.[selectedAnalysisType];
   const selectedHistory = meeting.analysis_runs.filter((run) => run.analysis_type === selectedAnalysisType);
   const recordingDuration = getDurationSeconds(meeting.recording);
@@ -1618,14 +1630,6 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{hasCurrentNotes ? (lang === 'it' ? 'Note e azioni' : 'Notes & actions') : t('meeting.tabAnalysis')}</span>
-              {meeting.analysis_runs.length > 0 && (
-                <span className={cn(
-                  'ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold border',
-                  activeTab === 'analysis' ? 'bg-white/20 border-white/20 text-white' : 'bg-bg-elevated border-border-subtle text-text-secondary',
-                )}>
-                  {meeting.analysis_runs.length}
-                </span>
-              )}
             </button>
             <button
               type="button"
@@ -1789,7 +1793,9 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 <div className="px-4 py-1 border-b border-border-subtle bg-bg-elevated flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-accent" aria-hidden="true" />
-                    <h3 className="text-sm font-semibold text-text-primary">{t('meeting.analysisTitle')}</h3>
+                    <h3 className="text-sm font-semibold text-text-primary">
+                      {analysisTypes.length === 1 ? analysisLabel(analysisTypes[0]) : t('meeting.analysisTitle')}
+                    </h3>
                   </div>
                   <div className="flex items-center gap-2">
                     {meeting.transcription && (
@@ -1847,34 +1853,30 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                         )}
                       </div>
                     )}
-                    <span className="text-xs text-text-muted border-l border-border-subtle pl-2.5">
-                      {meeting.analysis_runs.length} run
-                    </span>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-1 p-2 border-b border-border-subtle bg-bg-surface/50">
-                  {analysisTypes
-                    .filter((type) => meeting.latest_analysis?.[type] || (!Object.keys(meeting.latest_analysis || {}).length && type === 'meeting_brief'))
-                    .map((type) => {
-                      const run = meeting.latest_analysis?.[type];
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          onClick={() => setSelectedAnalysisType(type)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors duration-200 cursor-pointer ${
-                            selectedAnalysisType === type
-                              ? 'bg-accent text-white border-accent shadow-sm'
-                              : 'bg-bg-elevated text-text-secondary border-border-subtle hover:bg-bg-hover hover:text-text-primary'
-                          }`}
-                        >
-                          {analysisLabel(type)}
-                          {run && <CheckCircle2 className="inline-block ml-1.5 w-3.5 h-3.5 text-white" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                </div>
+                {analysisTypes.length > 1 && (
+                  <div className="flex flex-wrap gap-1 p-2 border-b border-border-subtle bg-bg-surface/50"
+                    role="group" aria-label={lang === 'it' ? 'Risultati disponibili' : 'Available results'}>
+                    {analysisTypes.map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setSelectedAnalysisType(type)}
+                        aria-pressed={selectedAnalysisType === type}
+                        className={cn(
+                          'px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer focus-visible:outline-border-focus',
+                          selectedAnalysisType === type
+                            ? 'bg-accent text-white border-accent shadow-sm'
+                            : 'bg-bg-elevated text-text-secondary border-border-subtle hover:bg-bg-hover hover:text-text-primary',
+                        )}
+                      >
+                        {analysisLabel(type)}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {(selectedRun?.speaker_source_validity?.status === 'stale' ||
                   selectedRun?.speaker_source_validity?.status === 'unverifiable') && (
@@ -2693,6 +2695,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         </DialogContent>
       </Dialog>
 
+      {privacy.dialog}
       <AnalysisSetupModal
         isOpen={analysisSetupOpen}
         onConfirm={(selection) => {

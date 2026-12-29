@@ -19,8 +19,10 @@ def today(page):
     page.route(f"**/v1/meetings/{recent['id']}", lambda route: route.fulfill(json=recent))
     row = page.locator('[data-return-row=today]').first
     row.wait_for()
-    period = page.locator('[aria-controls=dashboard-period-menu]')
+    expect(page.locator("[data-record-shortcut]")).to_be_visible()
+    period = page.get_by_role('button', name='Period:')
     period.click()
+    expect(period).to_have_attribute('aria-controls', 'dashboard-period-menu')
     page.get_by_role("menuitemradio", name="This week").click()
     label = period.inner_text()
     row.scroll_into_view_if_needed()

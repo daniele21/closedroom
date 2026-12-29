@@ -24,7 +24,10 @@ class StorageSelectionFrontendContractTests(unittest.TestCase):
         self.assertIn('aria-describedby="storage-target-help"', self.page)
 
     def test_effective_mode_never_derived_from_preference(self) -> None:
-        self.assertIn("settings.storage_effective_mode === 'gcs'", self.page)
+        self.assertIn("setStorageEffectiveMode(settings.storage_effective_mode);", self.page)
+        self.assertEqual(self.page.count("setStorageEffectiveMode("), 1)
+        self.assertIn("!storageEffectiveMode ?", self.page)
+        self.assertIn("Storage unverified", self.page)
         self.assertIn('data-storage-effective-mode={storageEffectiveMode}', self.page)
         self.assertIn("storage_effective_mode?: 'local' | 'gcs'", self.client)
         self.assertIn("storage_capability?: 'preparation_only'", self.client)

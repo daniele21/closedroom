@@ -880,6 +880,17 @@ export default function RecordingOverlayPage() {
             {isStopping ? (lang === 'it' ? 'Salvataggio' : 'Finalizing') : isRecording ? 'REC' : t('recording.statusReady')}
           </span>
           {isRecording && !isStopping && <AudioSourceWarning compact health={audioSourceHealth} mode={captureMode} />}
+          {isRecording && !isStopping && visualCaptureLabel && (
+            <span
+              role="img"
+              data-overlay-screen-context
+              aria-label={lang === 'it' ? 'Acquisizione periodica dello schermo selezionata' : 'Periodic screen capture selected'}
+              title={lang === 'it' ? 'Acquisizione periodica dello schermo selezionata' : 'Periodic screen capture selected'}
+              className="shrink-0 rounded bg-cyan-300/10 p-1 text-cyan-200"
+            >
+              <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          )}
           {isExpanded && audioSourceHealth.mic === 'healthy' && audioSourceHealth.system === 'healthy' && (
             <span className="max-w-[150px] truncate text-[10px] text-white/55" title={title}>
               {title || t('recording.noActiveRecording')}
@@ -961,6 +972,8 @@ export default function RecordingOverlayPage() {
           {captureMode !== 'pc_only' && (
             <div
               className="flex items-center gap-1"
+              role="img"
+              aria-label={`${t('recording.sourceMic')} · ${micHealth.label}`}
               title={`${t('recording.sourceMic')} · ${micHealth.label} · ${displaySignalLevel(signalLevelMic)}`}
             >
               <Mic className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
@@ -971,6 +984,8 @@ export default function RecordingOverlayPage() {
           {captureMode !== 'mic_only' && (
             <div
               className="flex items-center gap-1"
+              role="img"
+              aria-label={`${t('recording.sourceSystem')} · ${systemHealth.label}`}
               title={`${t('recording.sourceSystem')} · ${systemHealth.label} · ${displaySignalLevel(signalLevelSystem)}`}
             >
               <Volume2 className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
@@ -1108,14 +1123,14 @@ export default function RecordingOverlayPage() {
             <div>
               <span>Mic </span>
               <span className={micHealth.text}>{micHealth.label}</span>
-              <span className="ml-1 font-mono text-white/30">{displaySignalLevel(signalLevelMic)}</span>
+              <span className="ml-1 font-mono text-white/75">{displaySignalLevel(signalLevelMic)}</span>
             </div>
           )}
           {captureMode !== 'mic_only' && (
             <div>
               <span>Computer </span>
               <span className={systemHealth.text}>{systemHealth.label}</span>
-              <span className="ml-1 font-mono text-white/30">{displaySignalLevel(signalLevelSystem)}</span>
+              <span className="ml-1 font-mono text-white/75">{displaySignalLevel(signalLevelSystem)}</span>
             </div>
           )}
           <div>

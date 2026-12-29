@@ -393,7 +393,7 @@
   padding: .625rem .875rem;
 }
 
-.workspace-content [data-tour="today-summary"] [aria-controls="dashboard-period-menu"] {
+.workspace-content [data-tour="today-summary"] [data-period-trigger] {
   font-size: 1rem;
   letter-spacing: -0.035em;
 }

@@ -212,6 +212,9 @@ function replaceParent(snapshot) {
 function fixtureServer(port) {
   return http.createServer(async (req, res) => {
     const pathname = new URL(req.url, `http://127.0.0.1:${port}`).pathname;
+    if (pathname === '/v1/settings' && req.method === 'GET') {
+      return json(res, 200, { asr_provider: 'local', llm_provider: 'mock', storage_effective_mode: 'local' });
+    }
     if (pathname === '/v1/session') {
       counts.session += 1;
       return json(res, 200, { ok: true });

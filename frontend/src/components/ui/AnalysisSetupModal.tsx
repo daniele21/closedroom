@@ -1,3 +1,4 @@
+import { ProcessingNotice } from '../ProcessingNotice';
 import { useEffect, useState } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogBody, DialogFooter } from './Dialog';
@@ -124,6 +125,7 @@ export function AnalysisSetupModal({
             ))}
           </Select>
 
+          <ProcessingNotice gemini={provider === 'gemini'} />
           {provider === 'gemini' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Select label={lang === 'it' ? 'Modello Gemini' : 'Gemini model'} value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)}>

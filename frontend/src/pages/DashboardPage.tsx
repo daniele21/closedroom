@@ -456,7 +456,8 @@ export default function DashboardPage({
                   className="flex items-center gap-2 rounded-lg bg-transparent px-0 py-1 text-lg font-semibold text-text-primary outline-none transition-colors hover:text-accent focus-visible:ring-2 focus-visible:ring-border-focus sm:text-xl"
                   aria-haspopup="menu"
                   aria-expanded={isDropdownOpen}
-                  aria-controls="dashboard-period-menu"
+                  data-period-trigger
+                  aria-controls={isDropdownOpen ? 'dashboard-period-menu' : undefined}
                   aria-label={lang === 'it' ? `Periodo: ${activeLabel}` : `Period: ${activeLabel}`}
                 >
                   <span>{activeLabel}</span>
@@ -522,6 +523,12 @@ export default function DashboardPage({
 
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {periodMeetings.length > 0 && !demoMode && (
+                <Button size="sm" onClick={() => navigateTo('recording')} data-record-shortcut>
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                  {t('dashboard.btnRecord')}
+                </Button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsSearchOpen(true)}
