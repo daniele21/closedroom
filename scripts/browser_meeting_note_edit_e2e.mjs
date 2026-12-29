@@ -235,6 +235,9 @@ async function readJson(req) {
 function fixtureServer(port) {
   return http.createServer(async (req, res) => {
     const pathname = new URL(req.url, `http://127.0.0.1:${port}`).pathname;
+    if (pathname === '/v1/settings' && req.method === 'GET') {
+      return json(res, 200, { asr_provider: 'local', llm_provider: 'mock', storage_effective_mode: 'local' });
+    }
     if (pathname === '/v1/session') {
       counts.session += 1;
       return json(res, 200, { ok: true });
@@ -310,6 +313,10 @@ function fixtureServer(port) {
       return json(res, 200, analysisRun());
     }
     if (pathname === '/v1/analysis-pipelines' && req.method === 'POST') {
+      const payload = await readJson(req);
+      if (payload.llm_provider !== 'mock') {
+        return json(res, 400, { detail: 'Regeneration must pin the reviewed provider' });
+      }
       counts.regenerate += 1;
       state.revision = 2;
       state.conflict = Boolean(state.edit);
