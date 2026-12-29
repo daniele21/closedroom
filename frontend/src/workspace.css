@@ -7,14 +7,12 @@
    there as well, without changing unrelated dialogs or capture overlays. */
 .workspace-shell,
 [role="dialog"]:has([data-create]) {
-  --workspace-ink: #c4baff;
-  --workspace-selection: #322e55;
-  --workspace-rail-bg: #171926;
+  --workspace-ink: var(--accent);
+  --workspace-selection: var(--accent-soft);
+  --workspace-rail-bg: var(--bg-base);
 }
 
 .workspace-shell {
-  --gradient-primary: linear-gradient(110deg, #5645ce, #5142be);
-  --shadow-cta: 0 3px 8px rgba(48, 36, 132, 0.14);
   position: relative;
   z-index: 1;
   display: grid;
@@ -40,16 +38,6 @@
   border-radius: 18px;
   background: var(--workspace-rail-bg);
   box-shadow: inset 0 1px 0 var(--surface-highlight);
-}
-
-[data-theme="light"] .workspace-shell,
-[data-theme="light"] [role="dialog"]:has([data-create]) {
-  --workspace-ink: #493ab7;
-  --workspace-selection: #e8e5ff;
-  --workspace-rail-bg: #f6f6fb;
-  --text-muted: #60677d;
-  /* Resolve Tailwind's alias again here so it sees the local contrast override. */
-  --color-text-muted: var(--text-muted);
 }
 
 .ui-overlay-surface[role="dialog"]:has([data-create]) {
@@ -400,13 +388,13 @@
 }
 
 .workspace-content [data-tour="today-summary"] {
-  background: linear-gradient(110deg, var(--workspace-rail-bg), var(--workspace-selection));
+  background: var(--bg-surface);
   border-color: var(--border-subtle);
-  padding: clamp(1rem, 2vw, 1.5rem);
+  padding: .625rem .875rem;
 }
 
-.workspace-content [data-tour="today-summary"] [aria-controls="dashboard-period-menu"] {
-  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+.workspace-content [data-tour="today-summary"] [data-period-trigger] {
+  font-size: 1rem;
   letter-spacing: -0.035em;
 }
 
@@ -474,24 +462,6 @@
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
   }
-}
-
-/* The dark theme uses bright status colors. On light surfaces darken
-   only the label, keeping the existing status dots and backgrounds. */
-[data-theme="light"] .workspace-shell span.rounded-full.text-success {
-  color: #13633e;
-}
-
-[data-theme="light"] .workspace-shell span.rounded-full.text-info {
-  color: #194f97;
-}
-
-[data-theme="light"] .workspace-shell span.rounded-full.text-warning {
-  color: #804600;
-}
-
-[data-theme="light"] .workspace-shell span.rounded-full.text-danger {
-  color: #9e2341;
 }
 
 .workspace-content .surface-primary,

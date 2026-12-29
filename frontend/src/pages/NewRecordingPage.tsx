@@ -9,6 +9,7 @@ import {
   Monitor,
   PanelTopOpen,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   TriangleAlert,
@@ -21,6 +22,7 @@ import { capturePermissionFailureMessage, getNativeCaptureUnavailableMessage } f
 import { openBrowserPopup, useRecorder } from '../hooks/useRecorder';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { AudioSourceWarning } from '../components/recording/AudioSourceWarning';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
 
@@ -40,6 +42,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
   const [sourceMode, setSourceMode] = useState<'both' | 'mic_only' | 'pc_only'>('both');
   const [recordingsDir, setRecordingsDir] = useState('');
   const [storageConfigured, setStorageConfigured] = useState(false);
+  const [localStorageActive, setLocalStorageActive] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
@@ -99,6 +102,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
     void ApiClient.getSettings().then((settings) => {
       if (cancelled) return;
       const configuredDir = settings.recordings_dir || '';
+      setLocalStorageActive(settings.storage_effective_mode === 'local');
       setRecordingsDir(configuredDir);
       setStorageConfigured(Boolean(configuredDir.trim()));
     }).catch(() => {
@@ -200,6 +204,13 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
         detail: recorder.progressText || (lang === 'it' ? 'Controlla il problema e riprova.' : 'Check the issue and try again.'),
       };
     }
+    if (recorder.isVerifying) {
+      return {
+        tone: 'working',
+        title: lang === 'it' ? 'Verifica audio' : 'Checking audio',
+        detail: lang === 'it' ? 'Controllo le sorgenti disponibili.' : 'Checking available sources.',
+      };
+    }
     if (readyToRecord) {
       return {
         tone: 'ready',
@@ -231,6 +242,13 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           : 'Choose a local folder or retry loading settings.',
       };
     }
+    if (!nativeCaptureChecked) {
+      return {
+        tone: 'working',
+        title: lang === 'it' ? 'Sorgenti audio da verificare' : 'Audio sources not yet verified',
+        detail: lang === 'it' ? 'Se la verifica non si completa, riprova.' : 'Retry if the check does not finish.',
+      };
+    }
     if (nativeCaptureReady && (!micReady || !computerReady)) {
       return {
         tone: 'blocked',
@@ -246,8 +264,8 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
       tone: 'blocked',
       title: lang === 'it' ? 'Configurazione audio da completare' : 'Audio setup needs attention',
       detail: lang === 'it'
-        ? 'ClosedRoom non riesce a usare automaticamente l’audio. Apri Recupero audio per scegliere una sorgente.'
-        : 'ClosedRoom could not configure audio automatically. Open Audio recovery to choose a source.',
+        ? 'ClosedRoom non riesce a usare automaticamente l’audio. Apri Sorgente microfono per scegliere un dispositivo.'
+        : 'ClosedRoom could not configure audio automatically. Open Microphone source to choose a device.',
     };
   })();
 
@@ -305,45 +323,21 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           <h2 className="break-words text-2xl font-bold tracking-tight text-text-primary">
             {recorder.isRecording && title.trim() ? title : t('recording.title')}
           </h2>
-          {recorder.isRecording ? (
-            projectName.trim() && <p className="mt-1 break-words text-sm text-text-secondary">{projectName}</p>
-          ) : (
-            <p className="mt-1 text-sm text-text-secondary">
-              {lang === 'it' ? 'Titolo e progetto sono facoltativi.' : 'Title and project are optional.'}
-            </p>
+          {recorder.isRecording && projectName.trim() && (
+            <p className="mt-1 break-words text-sm text-text-secondary">{projectName}</p>
           )}
         </div>
+        {storageReady && localStorageActive && (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-xs font-medium text-success">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            {lang === 'it' ? 'Archivio locale' : 'Local storage'}
+          </span>
+        )}
       </header>
 
       <Card className="flex flex-col gap-5 p-4 sm:p-6">
-        <div className={recorder.isRecording ? 'hidden' : 'grid grid-cols-1 gap-4 sm:grid-cols-2'}>
-          <Input
-            label={t('recording.formTitleLabel')}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            disabled={recordingFlowLocked}
-            placeholder={t('recording.formTitlePlaceholder')}
-          />
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="new-meeting-project" className="text-sm font-medium text-text-secondary">
-              {t('recording.formProjectLabel')}
-            </label>
-            <input
-              id="new-meeting-project"
-              list="new-meeting-projects"
-              value={projectName}
-              onChange={(event) => setProjectName(event.target.value)}
-              disabled={recordingFlowLocked}
-              placeholder={t('recording.formProjectPlaceholder')}
-              className="h-10 w-full rounded-lg border border-border-subtle bg-bg-surface px-3 text-sm text-text-primary outline-none transition-colors placeholder:text-text-muted focus:border-border-focus disabled:cursor-not-allowed disabled:opacity-60"
-            />
-            <datalist id="new-meeting-projects">
-              {projectsList.map((project) => <option key={project} value={project} />)}
-            </datalist>
-          </div>
-        </div>
-
         <section
+          data-recording-readiness
           className={`rounded-xl border px-4 py-4 ${
             statusSummary.tone === 'ready'
               ? 'border-success/20 bg-success/5'
@@ -351,7 +345,9 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
                 ? 'border-danger/30 bg-danger/10'
                 : statusSummary.tone === 'working'
                   ? 'border-accent/30 bg-accent-soft'
-                  : 'border-warning/30 bg-warning/10'
+                  : recorder.statusState === 'error'
+                    ? 'border-transparent bg-[var(--cr-danger-bg)]'
+                    : 'border-transparent bg-[var(--cr-warning-bg)]'
           }`}
           role="status"
           aria-live="polite"
@@ -365,11 +361,17 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               ) : statusSummary.tone === 'working' ? (
                 <RefreshCw className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-accent" aria-hidden="true" />
               ) : (
-                <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
+                <TriangleAlert className={`mt-0.5 h-5 w-5 shrink-0 ${recorder.statusState === 'error' ? 'text-[color:var(--cr-danger)]' : 'text-[color:var(--cr-warning)]'}`} aria-hidden="true" />
               )}
               <div className="min-w-0">
                 <p className="text-base font-semibold text-text-primary">{statusSummary.title}</p>
                 <p className="mt-0.5 text-sm leading-relaxed text-text-secondary">{statusSummary.detail}</p>
+                {visualWindowId && (
+                  <p data-screen-context-selected className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[color:var(--cr-source)]">
+                    <Monitor className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {lang === 'it' ? 'Acquisizione periodica dello schermo selezionata' : 'Periodic screen capture selected'}
+                  </p>
+                )}
                 {permissionError && <p className="mt-2 text-xs text-danger">{permissionError}</p>}
                 {recorder.fallbackNotice && <p className="mt-2 text-xs text-warning">{recorder.fallbackNotice}</p>}
               </div>
@@ -386,10 +388,16 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
                 {lang === 'it' ? 'Riprova' : 'Retry'}
               </Button>
             )}
-            {!recordingFlowLocked && !storageReady && !settingsLoadError && (
+            {!recordingFlowLocked && settingsLoaded && !storageReady && !settingsLoadError && (
               <Button type="button" size="sm" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving} className="shrink-0">
                 <FolderOpen className="h-4 w-4" />
                 {t('settings.btnBrowse')}
+              </Button>
+            )}
+            {!recordingFlowLocked && !nativeCaptureChecked && !readyToRecord && storageReady && (
+              <Button type="button" size="sm" variant="secondary" onClick={() => recorder.verifyAudioSetup()} isLoading={recorder.isVerifying} className="shrink-0">
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                {lang === 'it' ? 'Riprova verifica audio' : 'Retry audio check'}
               </Button>
             )}
             {!recordingFlowLocked && !nativeCaptureReady && nativeCaptureChecked && !readyToRecord && storageReady && (
@@ -401,7 +409,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           </div>
         </section>
 
-        {!storageReady && !recordingFlowLocked && (
+        {settingsLoaded && !storageReady && !recordingFlowLocked && (
           <section className="rounded-xl border border-border-subtle bg-bg-surface/30 p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1">
@@ -416,10 +424,12 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
                 />
               </div>
               <div className="flex gap-2">
-                <Button type="button" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving}>
-                  <FolderOpen className="h-4 w-4" />
-                  {t('settings.btnBrowse')}
-                </Button>
+                {settingsLoadError && (
+                  <Button type="button" variant="secondary" onClick={handleBrowseDir} isLoading={storageSaving}>
+                    <FolderOpen className="h-4 w-4" />
+                    {t('settings.btnBrowse')}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="secondary"
@@ -441,27 +451,22 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-text-muted">{t('recording.statusRecording')}</p>
               <p className="mt-1 font-mono text-4xl font-bold tabular-nums text-text-primary">{recorder.timer}</p>
             </div>
-            <div className="grid min-w-0 grid-cols-2 gap-2 text-xs sm:min-w-[240px]">
-              <div className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
-                <span className="block text-text-muted">{lang === 'it' ? 'Microfono' : 'Microphone'}</span>
-                <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelMic}</strong>
-              </div>
-              <div className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
-                <span className="block text-text-muted">Computer</span>
-                <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelSystem}</strong>
-              </div>
+            <div data-recording-signals className="flex min-w-0 gap-2 text-xs sm:min-w-[220px]">
+              {sourceMode !== 'pc_only' && (
+                <div className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
+                  <span className="block text-text-muted">{lang === 'it' ? 'Microfono' : 'Microphone'}</span>
+                  <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelMic}</strong>
+                </div>
+              )}
+              {sourceMode !== 'mic_only' && (
+                <div className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2">
+                  <span className="block text-text-muted">Computer</span>
+                  <strong className="mt-1 block font-mono text-text-primary">{recorder.signalLevelSystem}</strong>
+                </div>
+              )}
             </div>
           </div>
-          {Object.entries(recorder.audioSourceHealth).some(([, state]) => state !== 'healthy') && (
-            <p role="status" aria-live="polite" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-text-primary">
-              {t('recording.sourceDegraded')}
-              {' '}
-              {Object.entries(recorder.audioSourceHealth)
-                .filter(([, state]) => state !== 'healthy')
-                .map(([source]) => t(source === 'mic' ? 'recording.sourceMic' : 'recording.sourceSystem'))
-                .join(', ')}
-            </p>
-          )}
+          {recorder.isRecording && <AudioSourceWarning health={recorder.audioSourceHealth} mode={sourceMode} />}
           <canvas ref={recorder.canvasRef} width={900} height={70} className="mt-4 h-16 w-full rounded-lg bg-bg-surface" aria-hidden="true" />
         </section>
 
@@ -523,13 +528,51 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
           </p>
         )}
 
+        {!recordingFlowLocked && (
+          <details className="group rounded-xl border border-border-subtle bg-bg-surface/20">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium text-text-secondary hover:bg-bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-border-focus">
+              <span className="shrink-0">{lang === 'it' ? 'Titolo e progetto' : 'Title and project'}</span>
+              <span className="min-w-0 truncate text-xs text-text-muted">
+                {[title.trim(), projectName.trim()].filter(Boolean).join(' · ') || (lang === 'it' ? 'Facoltativi' : 'Optional')}
+              </span>
+              <ChevronDown className="ml-auto h-4 w-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="grid grid-cols-1 gap-4 border-t border-border-subtle p-4 sm:grid-cols-2">
+              <Input
+                label={t('recording.formTitleLabel')}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                disabled={recordingFlowLocked}
+                placeholder={t('recording.formTitlePlaceholder')}
+              />
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="new-meeting-project" className="text-sm font-medium text-text-secondary">
+                  {t('recording.formProjectLabel')}
+                </label>
+                <input
+                  id="new-meeting-project"
+                  list="new-meeting-projects"
+                  value={projectName}
+                  onChange={(event) => setProjectName(event.target.value)}
+                  disabled={recordingFlowLocked}
+                  placeholder={t('recording.formProjectPlaceholder')}
+                  className="h-10 w-full rounded-lg border border-border-subtle bg-bg-surface px-3 text-sm text-text-primary outline-none transition-colors placeholder:text-text-muted focus:border-border-focus disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                <datalist id="new-meeting-projects">
+                  {projectsList.map((project) => <option key={project} value={project} />)}
+                </datalist>
+              </div>
+            </div>
+          </details>
+        )}
+
         {nativeCaptureReady && !recordingFlowLocked && (
           <section className="rounded-xl border border-border-subtle bg-bg-surface/20">
             <button
               type="button"
               onClick={toggleScreenContext}
               aria-expanded={showScreenContext}
-              aria-controls="new-meeting-screen-context"
+              aria-controls={showScreenContext ? 'new-meeting-screen-context' : undefined}
               className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
             >
               <span className="inline-flex min-w-0 items-center gap-2">
@@ -587,7 +630,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
               type="button"
               onClick={() => setShowAudioRecovery((open) => !open)}
               aria-expanded={showAudioRecovery}
-              aria-controls="new-meeting-audio-recovery"
+              aria-controls={showAudioRecovery ? 'new-meeting-audio-recovery' : undefined}
               className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
             >
               <span className="inline-flex items-center gap-2">
@@ -643,7 +686,7 @@ export default function NewRecordingPage({ navigateTo, autoStartToken, initialPr
             type="button"
             onClick={() => setShowDiagnostics((open) => !open)}
             aria-expanded={showDiagnostics}
-            aria-controls="new-meeting-diagnostics"
+            aria-controls={showDiagnostics ? 'new-meeting-diagnostics' : undefined}
             className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-xs font-semibold text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
           >
             <span className="inline-flex items-center gap-2">

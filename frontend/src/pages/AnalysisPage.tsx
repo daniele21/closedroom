@@ -1,3 +1,4 @@
+import { ProcessingNotice } from '../components/ProcessingNotice';
 import { useState, useEffect, useRef } from 'react';
 import { ApiClient, AnalysisTemplate, Transcription } from '../api/apiClient';
 import { useTranslation } from '../i18n/i18n';
@@ -494,93 +495,97 @@ function AnalysisEditor({ detailId, navigateTo }: AnalysisPageProps) {
                 ))}
               </Select>
 
+              <ProcessingNotice gemini={provider === 'gemini'} />
               {(provider === 'nemotron_local' || provider === 'voxtral_local') && (
                 <div className="flex flex-col gap-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Select label={t('settings.localLlmActiveModel')} value={localLlmModel} onChange={(e) => setLocalLlmModel(e.target.value)}>
-                      {LOCAL_LLM_MODELS.map((model) => (
-                        <option key={model.value} value={model.value}>{model.label}</option>
-                      ))}
-                    </Select>
-                  <Select label={t('settings.localLlmQuality')} value={localLlmQualityPreset} onChange={(e) => setLocalLlmQualityPreset(e.target.value as LocalLlmQualityPreset)}>
-                      {LOCAL_LLM_QUALITY_PRESETS.map((item) => (
-                        <option key={item.value} value={item.value}>{t(item.labelKey)}</option>
-                      ))}
-                    </Select>
-                    <Input
-                      label={t('settings.localLlmTemperature')}
-                      type="number"
-                      step="0.05"
-                      min="0"
-                      max="2"
-                      value={localLlmTemperature}
-                      onChange={(e) => setLocalLlmTemperature(e.target.value)}
-                      placeholder={lang === 'it' ? 'Default del preset' : 'Preset default'}
-                    />
-                  <Select label={t('settings.localLlmReasoning')} value={localLlmReasoning} onChange={(e) => setLocalLlmReasoning(e.target.value as LocalLlmReasoning)}>
-                      {LOCAL_LLM_REASONING_OPTIONS.map((item) => (
-                        <option key={item.value} value={item.value}>{t(item.labelKey)}</option>
-                      ))}
-                    </Select>
-                    <Input
-                      label={t('settings.localLlmMaxTokens')}
-                      type="number"
-                      min="1"
-                      value={localLlmMaxOutputTokens}
-                      onChange={(e) => setLocalLlmMaxOutputTokens(e.target.value)}
-                      placeholder={lang === 'it' ? 'Nessun limite specifico' : 'No specific limit'}
-                    />
-                    <div className="flex items-end pb-2">
-                      <Checkbox
-                        variant="toggle"
-                        label={t('settings.localLlmJsonMode')}
-                        checked={localLlmJsonMode}
-                        onChange={(e) => setLocalLlmJsonMode(e.target.checked)}
+                  <details className="cr-disclosure">
+                    <summary>{lang === 'it' ? 'Modello locale e parametri' : 'Local model and parameters'}</summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Select label={t('settings.localLlmActiveModel')} value={localLlmModel} onChange={(e) => setLocalLlmModel(e.target.value)}>
+                        {LOCAL_LLM_MODELS.map((model) => (
+                          <option key={model.value} value={model.value}>{model.label}</option>
+                        ))}
+                      </Select>
+                    <Select label={t('settings.localLlmQuality')} value={localLlmQualityPreset} onChange={(e) => setLocalLlmQualityPreset(e.target.value as LocalLlmQualityPreset)}>
+                        {LOCAL_LLM_QUALITY_PRESETS.map((item) => (
+                          <option key={item.value} value={item.value}>{t(item.labelKey)}</option>
+                        ))}
+                      </Select>
+                      <Input
+                        label={t('settings.localLlmTemperature')}
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="2"
+                        value={localLlmTemperature}
+                        onChange={(e) => setLocalLlmTemperature(e.target.value)}
+                        placeholder={lang === 'it' ? 'Default del preset' : 'Preset default'}
                       />
-                    </div>
-                  </div>
-                  <Input
-                    label={lang === 'it' ? 'Percorso modello .gguf' : 'Model .gguf path'}
-                    value={localLlmModelPath}
-                    onChange={(e) => setLocalLlmModelPath(e.target.value)}
-                    placeholder={lang === 'it' ? 'Lascia vuoto per usare il path salvato' : 'Leave blank to use saved path'}
-                  />
-                  <div className="flex flex-col gap-2 p-3.5 rounded-xl border border-border-subtle bg-bg-surface text-xs text-text-secondary">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">{t('settings.localLlmActiveModel')}:</span>
-                      <span className="font-mono text-text-primary">
-                        {llmService?.loaded_model || t('common.notAvailable')}
-                      </span>
-                    </div>
-                    {llmService?.loaded_model_id && (
-                      <div className="flex items-center justify-between">
-                        <span className="opacity-75">Model ID:</span>
-                        <span className="font-mono text-text-primary">{llmService.loaded_model_id}</span>
+                    <Select label={t('settings.localLlmReasoning')} value={localLlmReasoning} onChange={(e) => setLocalLlmReasoning(e.target.value as LocalLlmReasoning)}>
+                        {LOCAL_LLM_REASONING_OPTIONS.map((item) => (
+                          <option key={item.value} value={item.value}>{t(item.labelKey)}</option>
+                        ))}
+                      </Select>
+                      <Input
+                        label={t('settings.localLlmMaxTokens')}
+                        type="number"
+                        min="1"
+                        value={localLlmMaxOutputTokens}
+                        onChange={(e) => setLocalLlmMaxOutputTokens(e.target.value)}
+                        placeholder={lang === 'it' ? 'Nessun limite specifico' : 'No specific limit'}
+                      />
+                      <div className="flex items-end pb-2">
+                        <Checkbox
+                          variant="toggle"
+                          label={t('settings.localLlmJsonMode')}
+                          checked={localLlmJsonMode}
+                          onChange={(e) => setLocalLlmJsonMode(e.target.checked)}
+                        />
                       </div>
-                    )}
-                    {llmService?.loaded_model_backend && (
+                    </div>
+                    <Input
+                      label={lang === 'it' ? 'Percorso modello .gguf' : 'Model .gguf path'}
+                      value={localLlmModelPath}
+                      onChange={(e) => setLocalLlmModelPath(e.target.value)}
+                      placeholder={lang === 'it' ? 'Lascia vuoto per usare il path salvato' : 'Leave blank to use saved path'}
+                    />
+                    <div className="flex flex-col gap-2 p-3.5 rounded-xl border border-border-subtle bg-bg-surface text-xs text-text-secondary">
                       <div className="flex items-center justify-between">
-                        <span className="opacity-75">Backend:</span>
-                        <span className="font-mono text-text-primary">{llmService.loaded_model_backend}</span>
-                      </div>
-                    )}
-                    {llmService?.url && (
-                      <div className="flex flex-col gap-1 mt-1 pt-1.5 border-t border-border-subtle/50">
-                        <span className="font-semibold">{t('settings.localLlmWebUi')}:</span>
-                        <a
-                          href={llmService.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-accent hover:underline font-mono"
-                        >
-                          {llmService.url} ↗
-                        </a>
-                        <span className="text-[10px] text-text-muted italic mt-0.5">
-                          {t('settings.localLlmChangeModelNote')}
+                        <span className="font-semibold">{t('settings.localLlmActiveModel')}:</span>
+                        <span className="font-mono text-text-primary">
+                          {llmService?.loaded_model || t('common.notAvailable')}
                         </span>
                       </div>
-                    )}
-                  </div>
+                      {llmService?.loaded_model_id && (
+                        <div className="flex items-center justify-between">
+                          <span className="opacity-75">Model ID:</span>
+                          <span className="font-mono text-text-primary">{llmService.loaded_model_id}</span>
+                        </div>
+                      )}
+                      {llmService?.loaded_model_backend && (
+                        <div className="flex items-center justify-between">
+                          <span className="opacity-75">Backend:</span>
+                          <span className="font-mono text-text-primary">{llmService.loaded_model_backend}</span>
+                        </div>
+                      )}
+                      {llmService?.url && (
+                        <div className="flex flex-col gap-1 mt-1 pt-1.5 border-t border-border-subtle/50">
+                          <span className="font-semibold">{t('settings.localLlmWebUi')}:</span>
+                          <a
+                            href={llmService.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-accent hover:underline font-mono"
+                          >
+                            {llmService.url} ↗
+                          </a>
+                          <span className="text-[10px] text-text-muted italic mt-0.5">
+                            {t('settings.localLlmChangeModelNote')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </details>
                 </div>
               )}
 

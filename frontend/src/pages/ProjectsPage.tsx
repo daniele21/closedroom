@@ -1,7 +1,6 @@
 import { useMeetingListReturn } from '../hooks/useMeetingListReturn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckCircle2,
   Edit3,
   FileAudio,
   FolderKanban,
@@ -189,7 +188,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
     { mode: 'last7' as const, label: '7g' },
     { mode: 'last30' as const, label: '30g' },
     { mode: 'all' as const, label: lang === 'it' ? 'Tutto' : 'All' },
-    { mode: 'custom' as const, label: lang === 'it' ? 'Custom' : 'Custom' },
+    { mode: 'custom' as const, label: lang === 'it' ? 'Intervallo' : 'Custom' },
   ], [lang]);
 
   useEffect(() => {
@@ -424,7 +423,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold uppercase text-accent">{t('projects.projectLabel')}</span>
-                  <Badge variant={readyCount > 0 ? 'success' : 'info'}>{projectRangeLabel}</Badge>
+                  <span className="text-xs text-text-secondary">{projectRangeLabel}</span>
                 </div>
                 <h1 className="mt-1.5 break-words text-xl font-bold text-text-primary">
                   {selectedSummary.name}
@@ -471,7 +470,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
           <SectionHeader
             icon={History}
             title={t('projects.timelineTitle')}
-            description={t('projects.timelineDesc')}
+            tooltip={t('projects.timelineDesc')}
             action={
               periodItems.length > 12 && (
                 <button
@@ -543,7 +542,7 @@ export default function ProjectsPage({ onProjectChange, navigateTo, demoMode = f
                     <button
                       type="button"
                       data-return-row="digest"
-                      className="text-accent hover:underline focus-visible:ring-2 focus-visible:ring-border-focus"
+                      className="text-[var(--cr-source)] hover:underline focus-visible:ring-2 focus-visible:ring-border-focus"
                       aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${item.sourceTitle}`}
                       onClick={() => { rememberDigest(item.sourceId); navigateTo('meeting', item.sourceId); }}
                     >
@@ -684,7 +683,7 @@ function ProjectTimelineItem({
   const statusMeta = {
     recorded: { label: lang === 'it' ? 'Da trascrivere' : 'To transcribe', variant: 'warning' as const },
     transcribed: { label: lang === 'it' ? 'Da analizzare' : 'To analyze', variant: 'info' as const },
-    ready: { label: lang === 'it' ? 'Insight pronti' : 'Insights ready', variant: 'success' as const },
+    ready: { label: lang === 'it' ? 'Appunti pronti' : 'Insights ready', variant: 'success' as const },
   }[status];
 
   return (
@@ -729,11 +728,9 @@ function ProjectTimelineItem({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
-        {item.transcription && <CheckCircle2 className="h-4 w-4 text-success" />}
-        {projectItemHasAnalysis(item) && <Sparkles className="h-4 w-4 text-accent" />}
       </div>
       <div className="flex flex-wrap gap-2 lg:justify-end">
-        <Button size="sm" data-return-row="project" onClick={onOpen} aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${recordingTitle(item.recording)}`}>
+        <Button size="sm" variant="secondary" data-return-row="project" onClick={onOpen} aria-label={`${lang === 'it' ? 'Apri meeting' : 'Open meeting'}: ${recordingTitle(item.recording)}`}>
           {lang === 'it' ? 'Apri' : 'Open'}
         </Button>
         {!demoMode && (

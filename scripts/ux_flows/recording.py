@@ -13,7 +13,15 @@ def _open_setup(page: Page, project: str = "") -> None:
     if project:
         expect(choice).to_contain_text(project)
     choice.click()
-    expect(page.locator("#new-meeting-project")).to_have_value(project)
+    field = page.locator("#new-meeting-project")
+    expect(field).to_have_value(project)
+    expect(field).to_be_hidden()
+    summary = page.locator("summary").filter(has_text="Title and project")
+    expect(summary).to_contain_text(project or "Optional")
+    summary.press("Enter")
+    expect(field).to_be_visible()
+    summary.press("Space")
+    expect(field).to_be_hidden()
 
 
 def _state(page: Page) -> dict:
@@ -24,6 +32,8 @@ def _finish(page: Page, *, notification: bool = False) -> None:
     if not notification:
         page.get_by_role("button", name="Start Recording", exact=True).click()
     expect(page.get_by_text("Preparing recording", exact=True)).to_be_visible()
+    signals = page.locator("[data-recording-signals]")
+    expect(signals).to_be_hidden()
     expect(page.get_by_role("button", name="Cancel", exact=True)).to_be_enabled()
     waiting = _state(page)
     assert waiting["reservationActive"] and waiting["counts"]["reservationCreate"] == 1
@@ -32,6 +42,9 @@ def _finish(page: Page, *, notification: bool = False) -> None:
     assert released
     stop = page.get_by_role("button", name="Stop and Save", exact=True)
     expect(stop).to_be_enabled(timeout=10_000)
+    expect(signals).to_be_visible()
+    expect(signals).to_contain_text("Microphone")
+    expect(signals).to_contain_text("Computer")
     if notification:
         page.wait_for_function(
             """async () => (await (await fetch('/__e2e/state')).json())
@@ -110,6 +123,28 @@ def _drag_affordance(page: Page, title: str) -> None:
 
 def overlay(page: Page) -> None:
     _drag_affordance(page, "Drag to move")
+    # Recovery is independent of sound level. A quiet source must not trigger an outage.
+    def send_health(state: str) -> None:
+        page.evaluate("""state => {
+            const channel = new BroadcastChannel('closedroom-recording');
+            channel.postMessage({type:'status', isRecording:true, recordingId:'e2e-call-screenshot',
+                timer:'00:05', visualCaptureLabel: state === 'healthy' ? '' : 'Private window',
+                audioSourceHealth:{mic:state, system:'healthy'}});
+            channel.close();
+        }""", state)
+
+    send_health("interrupted")
+    context = page.locator("[data-overlay-screen-context]")
+    expect(context).to_be_visible()
+    expect(context).to_have_accessible_name("Periodic screen capture selected")
+    expect(page.get_by_text("Private window")).to_be_hidden()
+    expect(page.get_by_text("Mic · Interrupted", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Stop recording")).to_be_visible()
+    send_health("recovering")
+    expect(page.get_by_text("Mic · Reconnecting", exact=True)).to_be_visible()
+    send_health("healthy")
+    expect(context).to_be_hidden()
+    expect(page.get_by_text("Mic · Reconnecting", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Show details").click()
     page.locator('[data-display-selector="true"]').click()
     page.get_by_role("option").filter(has_text="Synthetic Display 1").click()

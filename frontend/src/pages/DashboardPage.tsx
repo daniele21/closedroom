@@ -27,8 +27,6 @@ import { ApiClient, Meeting } from '../api/apiClient';
 import { workspaceCache } from '../api/queryCache';
 import { useDemoData } from '../features/demo/useDemoData';
 import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
-import { Tooltip } from '../components/ui/Tooltip';
 import { Dialog, DialogContent, DialogHeader, DialogBody } from '../components/ui/Dialog';
 import { TaskProcessingLoader } from '../components/workspace/TaskProcessingLoader';
 import { InsightDetailDialog, InsightTab } from '../components/workspace/InsightDetailDialog';
@@ -99,7 +97,7 @@ function DashboardInsights({
   return (
     <section
       className={cn(
-        'flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0',
+        'flex min-w-0 flex-col gap-2',
         id === 'open-actions' ? 'theme-tasks' : id === 'decision-log' ? 'theme-decisions' : 'theme-risks',
       )}
       data-tour={id}
@@ -126,7 +124,7 @@ function DashboardInsights({
                   >
                     <span className="line-clamp-2 break-words text-sm font-medium leading-snug text-text-primary">{item.text}</span>
                     {metadata && <span className="mt-1 block break-words text-xs text-text-secondary">{metadata}</span>}
-                    <span className="mt-1 flex items-center text-xs text-accent group-hover:underline">
+                    <span className="mt-1 flex items-center text-xs text-[var(--cr-source)] group-hover:underline">
                       <span className="sr-only">{lang === 'it' ? 'Apri riunione' : 'Open meeting'} </span>
                       <span className="truncate">{item.sourceTitle}</span>
                       <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -430,7 +428,7 @@ export default function DashboardPage({
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
       <nav className="flex flex-wrap items-center gap-2" aria-label={t('nav.meetings')} data-meetings-view-tabs="true">
         <span aria-current="page" className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs font-semibold text-text-primary">
           {t('nav.home')}
@@ -445,15 +443,11 @@ export default function DashboardPage({
       </nav>
       <section
         data-tour="today-summary"
-        className="rounded-xl border border-border-subtle bg-bg-surface px-4 py-3"
+        className="rounded-xl border border-border-subtle bg-bg-surface px-3 py-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xs font-semibold uppercase text-accent">{rangeLabel}</h1>
-              <Badge variant="success">{t('dashboard.localBadge')}</Badge>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h1 className="sr-only">{t('nav.meetings')} · {rangeLabel}</h1>
               <div className="relative">
                 <button
                   ref={triggerRef}
@@ -462,7 +456,8 @@ export default function DashboardPage({
                   className="flex items-center gap-2 rounded-lg bg-transparent px-0 py-1 text-lg font-semibold text-text-primary outline-none transition-colors hover:text-accent focus-visible:ring-2 focus-visible:ring-border-focus sm:text-xl"
                   aria-haspopup="menu"
                   aria-expanded={isDropdownOpen}
-                  aria-controls="dashboard-period-menu"
+                  data-period-trigger
+                  aria-controls={isDropdownOpen ? 'dashboard-period-menu' : undefined}
                   aria-label={lang === 'it' ? `Periodo: ${activeLabel}` : `Period: ${activeLabel}`}
                 >
                   <span>{activeLabel}</span>
@@ -526,27 +521,28 @@ export default function DashboardPage({
                 </div>
               )}
 
-              <Tooltip content={t('dashboard.searchPlaceholder')}>
-                <button
-                  type="button"
-                  onClick={() => setIsSearchOpen(true)}
-                  aria-label={t('dashboard.searchPlaceholder')}
-                  className="pressable rounded-xl border border-transparent p-2 text-text-muted transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-                >
-                  <Search className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </Tooltip>
-
-
             </div>
-          </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {periodMeetings.length > 0 && !demoMode && (
+                <Button size="sm" onClick={() => navigateTo('recording')} data-record-shortcut>
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                  {t('dashboard.btnRecord')}
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen(true)}
+                aria-label={t('dashboard.searchPlaceholder')}
+                className="pressable inline-flex items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-sm text-text-secondary transition-colors hover:border-border-focus hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+              >
+                <Search className="h-4 w-4" aria-hidden="true" />
+                {t('dashboard.searchPlaceholder')}
+              </button>
+            </div>
         </div>
       </section>
 
-      <div className={cn(
-        'grid min-w-0 grid-cols-1 items-start gap-5',
-        periodMeetings.length > 0 && 'xl:grid-cols-[minmax(0,2fr)_minmax(19rem,1fr)]',
-      )}>
+      <div className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 flex-col gap-4">
           <section className="surface-primary flex flex-col gap-3 rounded-2xl p-4 theme-audio" data-tour="today-meetings">
             <div className="flex items-center justify-between gap-3">
@@ -576,7 +572,7 @@ export default function DashboardPage({
                 }
               />
             ) : (
-              <div className="flex flex-col gap-3">
+              <div className="divide-y divide-border-subtle">
                 {periodMeetings.slice(0, 3).map((meeting) => (
                   <MeetingCard
                     key={meeting.id}
@@ -608,7 +604,7 @@ export default function DashboardPage({
           )}
         </div>
         {periodMeetings.length > 0 && (
-          <div className="min-w-0 divide-y divide-border-subtle rounded-2xl border border-border-subtle bg-bg-surface p-4">
+          <div className="grid min-w-0 gap-4 rounded-2xl border border-border-subtle bg-bg-surface p-4 lg:grid-cols-3">
             <DashboardInsights
               id="open-actions"
               icon={ListChecks}

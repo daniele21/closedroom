@@ -287,7 +287,7 @@ export default function TranscriptTextView({
         <ImageIcon className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+        <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--cr-source)]">
           Screenshot {shot.sequence + 1} · {formatTime(shot.timestamp)}
         </span>
         <span className="block truncate text-xs text-text-secondary">
@@ -327,7 +327,7 @@ export default function TranscriptTextView({
               <button
                 type="button"
                 onClick={() => onTimestampClick?.(note.timestamp)}
-                className="text-[10px] font-bold uppercase tracking-wider text-amber-700 hover:underline dark:text-amber-300"
+                className="text-[10px] font-bold uppercase tracking-wider text-[var(--cr-warning)] hover:underline"
               >
                 Your note · {formatTime(note.timestamp)}
               </button>
@@ -516,10 +516,10 @@ export default function TranscriptTextView({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-bg-surface border border-border-subtle rounded-xl">
-        <div className="relative w-full sm:w-80">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative min-w-0 flex-[1_1_13rem]">
           <span className="absolute inset-y-0 left-3 flex items-center text-text-muted pointer-events-none">
             <Search className="w-4 h-4" />
           </span>

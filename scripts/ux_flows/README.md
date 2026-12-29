@@ -8,7 +8,7 @@ export UXBUILD="$(mktemp -d)"
 python3 scripts/ux_flows/run_all.py
 ```
 
-Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35), SQLite-backed transcript pagination (36), and standalone text pagination (37). A failed assertion stops its module and fails the aggregate run.
+Each module also runs independently, for example `python3 scripts/ux_flows/meeting.py`. The runner checks unique coverage of IDs 1–29, the responsive matrix (30), project loading and capture-busy isolation (33–34), and lazy meeting hydration/cache reuse (35), SQLite-backed transcript pagination (36), and standalone text pagination (37), overlay movement (38), provider visibility and theme contrast (39), keyboard evidence review (40), privacy center errors and storage status (47), and cloud confirmation with cancellation and provider changes (48). A failed assertion stops its module and fails the aggregate run.
 
 The tests reuse the existing browser fixtures in loopback-only mode with synthetic content. They do not start a production service or use real meeting data. Journeys 36–37 use disposable real SQLite catalogs and the actual transcript page routers in-process. The settings test simulates a storage preference, without cloud access. The detection scenario begins at the notification handoff. The media tests use generated WAV data. These probes complement the repository's full-media browser journeys. Native notifications, VoiceOver, WKWebView, microphone access and inference still require Mac evidence.
 

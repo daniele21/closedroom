@@ -17,10 +17,17 @@ class FrontendTranscriptionWorkflowTests(unittest.TestCase):
         default_action = page.split("const startDefaultTranscription = async () =>", 1)[1].split(
             "const openAnalysisSetup", 1
         )[0]
+        # Do not silently re-resolve the provider after the user has reviewed it.
+        self.assertIn("const providers = await privacy.check('transcribe');", default_action)
+        self.assertIn("if (!providers) return;", default_action)
+        self.assertIn("asr_provider: providers.asr,", default_action)
+        self.assertEqual(default_action.count("asr_provider:"), 1)
+        privacy = (ROOT / "frontend/src/components/meeting/useMeetingPrivacy.tsx").read_text(encoding="utf-8")
+        self.assertIn("asr: saved.asr_provider", privacy)
+        self.assertIn("const saved = await ApiClient.getSettings()", privacy)
         for technical_override in (
             "model:",
             "language:",
-            "asr_provider:",
             "diarization_provider:",
             "speechmatics_model:",
         ):

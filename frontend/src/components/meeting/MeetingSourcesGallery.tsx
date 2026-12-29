@@ -40,6 +40,9 @@ export function MeetingSourcesGallery({
   const loadScreenshots = onReloadScreenshots;
   const [filter, setFilter] = useState<'all' | 'notes' | 'screenshots'>('all');
   const hasImages = screenshotsState === 'ready' && savedScreenshotCount > 0;
+  const [expanded, setExpanded] = useState(false);
+  const loaded = notesState === 'ready' && screenshotsState === 'ready';
+  const compact = loaded && !expanded && !showAllScreenshots;
   const canFilter = hasImages && notes.length > 0;
   const notesPending = notesState === 'idle' || notesState === 'loading';
   const active = canFilter ? filter : 'all';
@@ -60,19 +63,29 @@ export function MeetingSourcesGallery({
       key={`note-${note.note_id}`}
       type="button"
       onClick={() => onSeek(note.timestamp, note.note_id)}
-      className="flex w-full gap-3 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-left text-xs text-text-secondary hover:border-border-focus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+      className={cn(
+        'flex gap-2 rounded-lg px-3 py-2 text-left text-xs hover:underline focus-visible:ring-2 focus-visible:ring-border-focus',
+        compact ? 'max-w-60 shrink-0 bg-[var(--cr-source-bg)] text-[color:var(--cr-source)]' : 'w-full border border-border-subtle bg-bg-surface text-text-secondary',
+      )}
       aria-label={`${lang === 'it' ? 'Vai alla nota' : 'Seek note'} ${screenshotTimestampLabel(note.timestamp)}`}
       data-meeting-user-note-id={note.note_id}
     >
-      <span className="shrink-0 font-mono text-accent">{screenshotTimestampLabel(note.timestamp)}</span>
-      <span className="min-w-0 whitespace-pre-wrap break-words">{note.text}</span>
+      <span className="shrink-0 font-mono text-[color:var(--cr-source)]">{screenshotTimestampLabel(note.timestamp)}</span>
+      <span className={compact ? 'truncate' : 'min-w-0 whitespace-pre-wrap break-words'}>{note.text}</span>
     </button>
   );
+  if (loaded && !hasImages && !notes.length) return null;
   return (
-    <section data-meeting-notes-sources="true" aria-labelledby="meeting-sources-heading" className="flex flex-col gap-3">
+    <section data-meeting-notes-sources="true" aria-labelledby="meeting-sources-heading" className={cn('flex gap-2', compact && !canFilter ? 'items-center' : 'flex-col')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="meeting-sources-heading" className="text-sm font-semibold text-text-primary">
-          {lang === 'it' ? 'Note e fonti' : 'Notes and sources'}
+          {loaded && !showAllScreenshots ? (
+            <button type="button" className="inline-flex items-center gap-1 rounded-md px-1 py-2 hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-border-focus"
+              aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+              <ChevronDown className={cn('size-4 shrink-0', expanded && 'rotate-180')} aria-hidden="true" />
+              {lang === 'it' ? 'Note e fonti' : 'Notes and sources'} ({notes.length + savedScreenshotCount})
+            </button>
+          ) : (lang === 'it' ? 'Note e fonti' : 'Notes and sources')}
         </h2>
         {canFilter && (
           <div role="group" aria-label={lang === 'it' ? 'Filtra fonti' : 'Filter sources'} className="flex flex-wrap gap-1">
@@ -95,8 +108,8 @@ export function MeetingSourcesGallery({
         )}
       </div>
       {(!hasImages || active === 'notes') && (
-        <section aria-label={lang === 'it' ? 'Note del meeting' : 'Meeting notes'} className="min-w-0 rounded-xl border border-border-subtle bg-bg-elevated p-4" data-meeting-user-notes="true">
-          <h3 className="text-sm font-semibold text-text-primary">{lang === 'it' ? 'Note prese durante il meeting' : 'Notes captured during the meeting'} <span className="text-text-muted">({notes.length})</span></h3>
+        <section aria-label={lang === 'it' ? 'Note del meeting' : 'Meeting notes'} className={compact ? 'min-w-0' : 'min-w-0 rounded-xl border border-border-subtle bg-bg-elevated p-4'} data-meeting-user-notes="true">
+          <h3 className={compact ? 'sr-only' : 'text-sm font-semibold text-text-primary'}>{lang === 'it' ? 'Note prese durante il meeting' : 'Notes captured during the meeting'} <span className="text-text-muted">({notes.length})</span></h3>
           {notes.length === 0 ? (
             <p className="mt-3 text-xs text-text-muted" role={notesPending ? 'status' : undefined}>
               {notesPending ? (lang === 'it' ? 'Caricamento note…' : 'Loading notes…')
@@ -104,7 +117,7 @@ export function MeetingSourcesGallery({
                   : (lang === 'it' ? 'Nessuna nota manuale.' : 'No manual notes.')}
             </p>
           ) : (
-            <div className="mt-3 space-y-2">
+            <div className={compact ? 'flex gap-1 overflow-x-auto p-1' : 'mt-3 space-y-2'}>
               {timeline.map(item => 'note' in item && renderNote(item.note))}
             </div>
           )}
@@ -151,11 +164,11 @@ export function MeetingSourcesGallery({
           <section
             data-meeting-screenshot-gallery="true"
             data-key-moments="true"
-            className="rounded-xl border border-border-subtle bg-bg-elevated p-4"
+            className={compact ? 'flex min-w-0 items-center gap-2' : 'rounded-xl border border-border-subtle bg-bg-elevated p-4'}
             aria-labelledby="meeting-screenshots-title"
           >
-            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-2.5">
+            <div className={compact ? 'shrink-0' : 'mb-3 flex flex-wrap items-start justify-between gap-3'}>
+              <div className={compact ? 'sr-only' : 'flex min-w-0 items-start gap-2.5'}>
                 <Bookmark className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -190,12 +203,30 @@ export function MeetingSourcesGallery({
               )}
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className={compact ? 'flex gap-1 overflow-x-auto p-1' : 'flex flex-col gap-2.5'}>
               {timeline.map(item => {
                 if ('note' in item) return renderNote(item.note);
                 const { shot, group } = item.moment;
                 const context = keyMomentContexts.get(shot.screenshot_id);
                 const visualContext = getVisualContext(shot);
+                if (compact) {
+                  return (
+                    <button key={shot.screenshot_id} type="button" onClick={() => onOpenScreenshot(shot)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cr-source-bg)] px-3 py-2 text-xs font-medium text-[color:var(--cr-source)] hover:underline focus-visible:ring-2 focus-visible:ring-border-focus"
+                      data-key-moment-id={shot.screenshot_id} data-key-moment-group={group?.group_id || undefined}>
+                      <Images className="size-4" aria-hidden="true" />
+                      <span className="max-w-60 text-left">
+                        <span className="block truncate">
+                          {visualContext?.title || (lang === 'it' ? 'Schermata' : 'Capture')} · {screenshotTimestampLabel(shot.timestamp)}
+                          {group && ` × ${group.screenshot_ids.length}`}
+                        </span>
+                        {!shot.available
+                          ? (lang === 'it' ? 'Immagine non disponibile' : 'Image unavailable')
+                          : context?.excerpt && <span className="block truncate font-normal">{context.excerpt}</span>}
+                      </span>
+                    </button>
+                  );
+                }
                 return (
                   <button
                     key={`image-${group?.group_id || shot.screenshot_id}`}
@@ -279,7 +310,7 @@ export function MeetingSourcesGallery({
               })}
             </div>
 
-            {!showAllScreenshots && hiddenScreenshotCount > 0 && (
+            {!compact && !showAllScreenshots && hiddenScreenshotCount > 0 && (
               <p className="mt-2.5 text-right text-[10px] text-text-muted">
                 {lang === 'it'
                   ? `+${hiddenScreenshotCount} scatti raccolti negli stack`
@@ -290,7 +321,7 @@ export function MeetingSourcesGallery({
         )}
 
 
-          {screenshotsState === 'ready' && savedScreenshotCount === 0 && (
+          {screenshotsState === 'ready' && savedScreenshotCount === 0 && !compact && (
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 text-xs text-text-muted" data-meeting-screenshots-empty="true">
               {lang === 'it'
                 ? 'Nessuno screenshot catturato durante il meeting. Gli scatti manuali compariranno qui, senza avviare l’AI.'

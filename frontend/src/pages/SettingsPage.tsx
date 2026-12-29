@@ -1,3 +1,4 @@
+import { ProcessingNotice } from '../components/ProcessingNotice';
 import { useEffect, useRef, useState } from 'react';
 import { Bug, ChevronDown, PanelTop, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { AccessibilityStatus, ApiClient, MenuBarStatus, Settings } from '../api/apiClient';
@@ -60,6 +61,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saveAction, setSaveAction] = useState<'stay' | 'return' | null>(null);
   const saving = saveAction !== null;
@@ -69,7 +71,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const [transcriptionsDir, setTranscriptionsDir] = useState('');
   const [audioRetentionDays, setAudioRetentionDays] = useState<7 | 14 | 30>(14);
   const [storagePreference, setStoragePreference] = useState<'local' | 'gcs'>('local');
-  const [storageEffectiveMode, setStorageEffectiveMode] = useState<'local' | 'gcs'>('local');
+  const [storageEffectiveMode, setStorageEffectiveMode] = useState<'local' | 'gcs'>();
   const [gcsProjectId, setGcsProjectId] = useState('');
   const [gcsBucketName, setGcsBucketName] = useState('');
   const [gcsRegion, setGcsRegion] = useState('europe-west8');
@@ -211,6 +213,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const loadSettings = async () => {
     try {
       setLoading(true);
+      setLoadFailed(false);
       const settings = await ApiClient.getSettings();
       const asr = asrConfigFromSettings(settings);
       const llm = llmConfigFromSettings(settings);
@@ -218,7 +221,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
       setRecordingsDir(settings.recordings_dir || '');
       setTranscriptionsDir(settings.transcriptions_dir || '');
       setStoragePreference(settings.storage_preference === 'gcs' ? 'gcs' : 'local');
-      setStorageEffectiveMode(settings.storage_effective_mode === 'gcs' ? 'gcs' : 'local');
+      setStorageEffectiveMode(settings.storage_effective_mode);
       setGcsProjectId(settings.gcs_project_id || '');
       setGcsBucketName(settings.gcs_bucket_name || '');
       setGcsRegion(settings.gcs_region || 'europe-west8');
@@ -283,6 +286,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         version: '1.0.0',
       });
     } catch (err: any) {
+      setLoadFailed(true);
       showToast(err.message || (lang === 'it' ? 'Errore nel caricamento delle impostazioni' : 'Failed to load settings'), 'error');
     } finally {
       setLoading(false);
@@ -413,12 +417,20 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
     );
   }
 
+  if (loadFailed) return (
+    <div role="alert" className="flex flex-col items-start gap-3 p-6">
+      <p>{lang === 'it' ? 'Impossibile verificare le impostazioni.' : 'Unable to verify settings.'}</p>
+      <Button onClick={() => void loadSettings()}>{lang === 'it' ? 'Riprova' : 'Retry'}</Button>
+      <Button variant="ghost" onClick={onReturn}>{lang === 'it' ? 'Indietro' : 'Back'}</Button>
+    </div>
+  );
+
   const localProvider = isLocalLlmProvider(llmProvider);
   const asrLocation = asrProvider === 'local'
     ? (lang === 'it' ? 'Sul Mac' : 'On this Mac')
-    : 'Speechmatics cloud';
+    : asrProvider === 'speechmatics' ? 'Speechmatics cloud' : t('common.notAvailable');
   const analysisLocation = localProvider
-    ? (lang === 'it' ? 'Sul Mac' : 'On this Mac')
+    ? (lang === 'it' ? 'Modello locale' : 'Local model')
     : llmProvider === 'gemini'
       ? 'Gemini cloud'
       : (lang === 'it' ? 'Configurazione personalizzata' : 'Custom configuration');
@@ -455,6 +467,14 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
             ? 'Vai a una sezione. Per applicare le modifiche salva in fondo alla pagina.'
             : 'Jump to a section. Save changes at the bottom of the page.'}
         </p>
+        <button type="button" onClick={() => jumpToSection('pref-privacy')}
+          className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-left text-sm text-text-secondary hover:bg-bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"
+          data-processing-summary>
+          <strong className="text-text-primary">{lang === 'it' ? 'Scelte di elaborazione' : 'Processing selections'}</strong>
+          <span>{lang === 'it' ? 'Trascrizione' : 'Transcription'} · {asrLocation}</span>
+          <span>{lang === 'it' ? 'Appunti' : 'Notes'} · {analysisLocation}</span>
+          <span className="text-accent underline">{lang === 'it' ? 'Dettagli' : 'Details'}</span>
+        </button>
         <nav
           aria-label={lang === 'it' ? 'Sezioni delle impostazioni' : 'Settings sections'}
           className="mt-4 flex flex-wrap gap-2"
@@ -515,7 +535,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
           </fieldset>
           <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-bg-surface p-3" data-storage-effective-mode={storageEffectiveMode}>
             <Badge variant={storageEffectiveMode === 'local' ? 'success' : 'info'}>
-              {storageEffectiveMode === 'local'
+              {!storageEffectiveMode ? (lang === 'it' ? 'Archivio da verificare' : 'Storage unverified') : storageEffectiveMode === 'local'
                 ? (lang === 'it' ? 'Attivo ora: Solo Mac' : 'Active now: On this Mac')
                 : (lang === 'it' ? 'Attivo ora: Google Cloud Storage' : 'Active now: Google Cloud Storage')}
             </Badge>
@@ -628,12 +648,12 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
         <Card className="flex flex-col gap-4">
           <div>
             <h2 id="pref-privacy" tabIndex={-1} className="scroll-mt-8 focus-visible:outline-border-focus text-sm font-semibold text-text-primary">
-              {lang === 'it' ? 'Privacy e processing' : 'Privacy & processing'}
+              {lang === 'it' ? 'Privacy ed elaborazione' : 'Privacy & processing'}
             </h2>
             <p className="mt-1 text-xs text-text-muted">
               {lang === 'it'
-                ? 'ClosedRoom usa le scelte correnti automaticamente. Apri Avanzate solo se vuoi cambiare provider o modello.'
-                : 'ClosedRoom uses the current choices automatically. Open Advanced only if you want to change a provider or model.'}
+                ? 'Le destinazioni qui sotto riflettono le scelte del modulo. Salva per applicarle alle prossime elaborazioni.'
+                : 'These destinations reflect your selections. Save to apply them to future processing.'}
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -646,6 +666,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
               <strong className="mt-1 block text-sm text-text-primary">{analysisLocation}</strong>
             </div>
           </div>
+          <ProcessingNotice speechmatics={asrProvider === 'speechmatics'} gemini={llmProvider === 'gemini'} />
         </Card>
 
         <Card className="flex flex-col gap-3" data-settings-meeting-detection="true">

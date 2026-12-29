@@ -1,3 +1,4 @@
+import { useMeetingPrivacy } from '../components/meeting/useMeetingPrivacy';
 import { useMeetingPlayback } from '../hooks/useMeetingPlayback';
 import { useTurnContexts, type PagedTranscript } from '../components/transcription/useTurnQueries';
 import type { TranscriptJump } from '../components/transcription/useTranscriptJump';
@@ -7,7 +8,6 @@ import {
   Archive,
   ArrowLeft,
   ChevronDown,
-  CheckCircle2,
   FileText,
   History,
   Info,
@@ -46,7 +46,7 @@ import { VisualIntelligencePanel } from '../components/meeting/VisualIntelligenc
 import { VisualDebugPanel } from '../components/meeting/VisualDebugPanel';
 import { MeetingRecordingDetails } from '../components/meeting/MeetingRecordingDetails';
 import AudioIntelligencePanel from './recording/AudioIntelligencePanel';
-import { StructuredNotesEditor } from '../components/meeting/StructuredNotesEditor';
+import { NoteEvidenceContext, StructuredNotesEditor } from '../components/meeting/StructuredNotesEditor';
 import { MeetingSourcesGallery } from '../components/meeting/MeetingSourcesGallery';
 import { MeetingAnalysisChoices } from '../components/meeting/MeetingAnalysisChoices';
 import { useMeetingJobEvents } from '../hooks/useMeetingJobEvents';
@@ -82,9 +82,11 @@ function runMarkdown(run: AnalysisRun): string {
   return run.result_markdown || run.result?.markdown || '';
 }
 
-function analysisLabel(type: string): string {
-  return ANALYSIS_TYPE_LABELS[type] || type;
-}
+const italianAnalysisLabels: Record<string, string> = {
+  meeting_brief: 'Sintesi', action_items: 'Azioni', decisions: 'Decisioni',
+  risks_blockers: 'Rischi', meeting_minutes: 'Verbale', open_questions: 'Domande',
+  project_update: 'Progetto', custom_question: 'Domanda personalizzata',
+};
 
 function meetingStatusLabel(status: string, lang: string): string {
   const labels: Record<string, { it: string; en: string }> = {
@@ -149,7 +151,7 @@ function keyMomentVisualContext(
 }
 
 function keyMomentContext(
-  shot: RecordingScreenshot,
+  shot: Pick<RecordingScreenshot, 'timestamp'>,
   segments: TranscriptionSegment[] | undefined,
 ): KeyMomentContext {
   const available = (segments || []).filter((segment) => String(segment.text || '').trim());
@@ -214,6 +216,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [editedTitle, setEditedTitle] = useState('');
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [existingProjects, setExistingProjects] = useState<string[]>([]);
+  const privacy = useMeetingPrivacy(recordingId);
   const currentRecordingIdRef = useRef(recordingId);
   useEffect(() => {
     currentRecordingIdRef.current = recordingId;
@@ -234,6 +237,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const [momentAskError, setMomentAskError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!meeting);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const analysisLabel = (type: string) =>
+    (lang === 'it' ? italianAnalysisLabels[type] : ANALYSIS_TYPE_LABELS[type]) || type;
   const [selectedAnalysisType, setSelectedAnalysisType] = useState(() =>
     meeting?.latest_analysis?.meeting_brief ? 'meeting_brief'
       : Object.keys(meeting?.latest_analysis || {})[0] || 'meeting_brief',
@@ -256,6 +261,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const companionDemand = useSectionDemand(recordingId);
   const [transcriptDemandOwner, setTranscriptDemandOwner] = useState<string | null>(null);
   const tabOwnerRef = useRef<{ recordingId: string | null; demoMode: boolean } | null>(null);
+  const [quote, setQuote] = useState<{ group: string; time: number; run: string } | null>(null);
   const [transcriptJump, setTranscriptJump] = useState<TranscriptJump | null>(null);
   const [turnCorrectionUndo, setTurnCorrectionUndo] = useState<{
     meetingId: string; transcriptionId: string; revisionId: string;
@@ -471,6 +477,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   }, [showAllScreenshots, screenshots, screenshotGroups, screenshotById, groupByScreenshotId]);
   // Derive text only for visible cards. A marker can still open a hidden capture directly.
   const contextShots = useMemo(() => sourcesDemand.demanded ? visibleKeyMoments.map(({shot}) => shot) : [], [visibleKeyMoments, sourcesDemand.demanded]);
+  const quoteTime = activeTab === 'analysis' && quote && quote.run === meeting?.latest_analysis?.[selectedAnalysisType]?.id ? quote.time : null;
+  const quoteRead = useTurnContexts(transcriptReady ? pagedSource : undefined, quoteTime === null ? [] : [quoteTime]);
+  const quoteText = useMemo(() => quoteTime === null ? '' : pagedSource
+    ? quoteRead.data?.[0]?.excerpt
+    : keyMomentContext({ timestamp: quoteTime }, meeting?.transcription?.segments).excerpt,
+  [quoteTime, pagedSource, quoteRead.data, meeting?.transcription?.segments]);
   const remoteContexts = useTurnContexts(transcriptReady ? pagedSource : undefined, contextShots.map(shot => shot.timestamp));
   const keyMomentContexts = useMemo(() => new Map(contextShots.map((shot, i) => [
     shot.screenshot_id,
@@ -692,6 +704,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         ? advancedReturn.tab
         : null;
       advancedReturn = null;
+      setQuote(null);
       setTranscriptJump(null);
       setSpeakerAutoLink(null);
       setTranscriptDetailLoad(null);
@@ -965,7 +978,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     setBusyAction('transcription');
     setError(null);
     try {
+      const providers = await privacy.check('transcribe');
+      if (!providers) return;
       await ApiClient.createTranscriptionJob(meeting.id, {
+        asr_provider: providers.asr,
         visual_intelligence_enabled: false,
       });
       await load();
@@ -984,6 +1000,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       const requestedIncludeScreenshots = canResumePreparation
         ? latestPreparation?.result?.include_screenshots !== false
         : includeScreenshots;
+      if (!await privacy.check('prepare')) return;
       await prepareMeetingNotes(meeting.id, requestedIncludeScreenshots);
       await load();
     } catch (err: any) {
@@ -1017,11 +1034,14 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
     if (demoMode || isBusy) return;
     setBusyAction(pipelineId);
     try {
+      const provider = selection.llm_provider || (await privacy.check('analyze'))?.llm;
+      if (!provider) return;
       await ApiClient.createAnalysisPipeline({
         recording_id: meeting.id,
         transcription_id: meeting.transcription?.id,
         pipeline_id: pipelineId,
         ...selection,
+        llm_provider: provider,
       });
       window.setTimeout(load, 700);
     } catch (err: any) {
@@ -1127,8 +1147,8 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const title = meeting.recording.title || `Meeting ${meeting.id.slice(0, 8)}`;
   const analysisTypes = Array.from(new Set([
     ...ANALYSIS_TYPE_ORDER,
-    ...meeting.analysis_runs.map((run) => run.analysis_type),
-  ])).filter((type) => type !== 'custom_question' || meeting.latest_analysis[type]);
+    ...Object.keys(meeting.latest_analysis || {}),
+  ])).filter((type) => meeting.latest_analysis?.[type]);
   const selectedRun = meeting.latest_analysis?.[selectedAnalysisType];
   const selectedHistory = meeting.analysis_runs.filter((run) => run.analysis_type === selectedAnalysisType);
   const recordingDuration = getDurationSeconds(meeting.recording);
@@ -1153,12 +1173,14 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
       ? (lang === 'it' ? 'Crea sintesi e azioni' : 'Create summary and actions')
       : (lang === 'it' ? 'Trascrivi e riassumi' : 'Transcribe and summarize');
   const transcriptActionLabel = lang === 'it' ? 'Trascrivi chiamata' : 'Transcribe call';
+  const optionalSummary = Boolean(meeting.transcription) && !canResumePreparation;
   const primaryIsTranscription = !meeting.transcription && !canResumePreparation;
   // Empty Analysis is a task: show its outcome choice before optional source review.
   const showAnalysisOutcomeFirst = activeTab === 'analysis' && !selectedRun && !isBusy;
   const sourcesGallery = demoMode ? null : (
         <div ref={sourcesDemand.ref}>
         <MeetingSourcesGallery
+          key={meeting.id}
           lang={lang}
           notes={notes}
           notesState={notesState}
@@ -1192,9 +1214,9 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
   const panelId = (tab: MeetingTab) => `meeting-panel-${tab}`;
 
   return (
-    <div className="flex flex-col gap-5">
-      <section className="flex flex-col gap-4 border-b border-border-subtle pb-4">
-        <div className="flex items-center justify-between gap-4">
+    <div className="flex flex-col gap-3">
+      <section className="flex flex-col gap-1 border-b border-border-subtle pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-1">
           <button
             type="button"
             onClick={() => goBack()}
@@ -1203,10 +1225,55 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{backLabel || t('dashboard.title')}</span>
           </button>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={demoMode || isBusy}
+              onClick={() => void handleArchiveState(!meeting.recording.archived_at)}
+              className="h-8 px-2.5"
+              data-meeting-archive-action="true"
+            >
+              {meeting.recording.archived_at ? <RotateCcw className="w-4 h-4" aria-hidden="true" /> : <Archive className="w-4 h-4" aria-hidden="true" />}
+              <span>{meeting.recording.archived_at ? (lang === 'it' ? 'Ripristina' : 'Restore') : (lang === 'it' ? 'Archivia' : 'Archive')}</span>
+            </Button>
+            {meeting.recording.archived_at && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={demoMode || isBusy}
+                onClick={() => { setDeleteError(null); setDeleteConfirmOpen(true); }}
+                className="h-8 px-2.5 text-danger"
+                data-meeting-delete-action="true"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>{lang === 'it' ? 'Elimina definitivamente' : 'Delete permanently'}</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={playback.toggle}
+              className={cn('h-8 px-2.5', showAudioPlayer && 'bg-bg-hover text-text-primary')}
+              aria-expanded={showAudioPlayer}
+              aria-controls="meeting-audio-player"
+            >
+              <PlayCircle className="w-4 h-4 text-accent" aria-hidden="true" />
+              <span>{t('meeting.audioTitle')}</span>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void load()} className="h-8 px-2.5">
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              <span>{t('meeting.btnUpdate')}</span>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setDetailsOpen(true)} className="h-8 px-2.5">
+              <Info className="w-4 h-4 text-text-muted" aria-hidden="true" />
+              <span>{lang === 'it' ? 'Dettagli' : 'Details'}</span>
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
+        <div className="min-w-0">
+          <div>
             <div className="flex items-center gap-2 flex-wrap">
               {editingTitle ? (
                 <form className="flex min-w-0 flex-wrap items-center gap-2"
@@ -1255,53 +1322,10 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
               <span>{recordingDuration > 0 ? `${Math.round(recordingDuration / 60)} min` : t('projects.durationNotAvailable')}</span>
               <span aria-hidden="true">•</span>
               <span>{formatBytes(meeting.recording.bytes_written || 0)}</span>
+              {!demoMode && activeTab === 'transcript' && meeting.transcription?.text && (
+                <span>· {turnIndex?.word_count ?? meeting.transcription.text.split(/\s+/).filter(Boolean).length} {lang === 'it' ? 'parole' : 'words'}</span>
+              )}
             </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 mt-2 sm:mt-0">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={demoMode || isBusy}
-              onClick={() => void handleArchiveState(!meeting.recording.archived_at)}
-              className="h-8 px-2.5"
-              data-meeting-archive-action="true"
-            >
-              {meeting.recording.archived_at ? <RotateCcw className="w-4 h-4" aria-hidden="true" /> : <Archive className="w-4 h-4" aria-hidden="true" />}
-              <span>{meeting.recording.archived_at ? (lang === 'it' ? 'Ripristina' : 'Restore') : (lang === 'it' ? 'Archivia' : 'Archive')}</span>
-            </Button>
-            {meeting.recording.archived_at && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={demoMode || isBusy}
-                onClick={() => { setDeleteError(null); setDeleteConfirmOpen(true); }}
-                className="h-8 px-2.5 text-danger"
-                data-meeting-delete-action="true"
-              >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                <span>{lang === 'it' ? 'Elimina definitivamente' : 'Delete permanently'}</span>
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={playback.toggle}
-              className={cn('h-8 px-2.5', showAudioPlayer && 'bg-bg-hover text-text-primary')}
-              aria-expanded={showAudioPlayer}
-              aria-controls="meeting-audio-player"
-            >
-              <PlayCircle className="w-4 h-4 text-accent" aria-hidden="true" />
-              <span>{t('meeting.audioTitle')}</span>
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => void load()} className="h-8 px-2.5">
-              <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              <span>{t('meeting.btnUpdate')}</span>
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setDetailsOpen(true)} className="h-8 px-2.5">
-              <Info className="w-4 h-4 text-text-muted" aria-hidden="true" />
-              <span>{lang === 'it' ? 'Dettagli' : 'Details'}</span>
-            </Button>
           </div>
         </div>
 
@@ -1394,12 +1418,15 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         onDetails={() => setDetailsOpen(true)}
       />
 
-      <div className="flex flex-col gap-5 w-full">
+      <div className="flex flex-col gap-3 w-full">
         {!isBusy && !hasCurrentNotes && !showAnalysisOutcomeFirst && (
-          <section aria-labelledby="meeting-next-step" className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5 py-5 border-y border-border-subtle" data-meeting-preparation="true">
-            <div className="flex items-start gap-2.5 min-w-0">
+          <section aria-labelledby="meeting-next-step" className={cn(
+            'flex flex-wrap items-center justify-between gap-2',
+            !optionalSummary && 'py-3 border-y border-border-subtle',
+          )} data-meeting-preparation="true">
+            <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="h-5 w-5 text-accent shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
+              <div className={optionalSummary ? 'flex flex-wrap items-center gap-2' : undefined}>
                 <h2 id="meeting-next-step" className="text-sm font-semibold text-text-primary">
                   {canResumePreparation
                     ? (lang === 'it' ? 'Riprendi la preparazione' : 'Resume preparation')
@@ -1407,7 +1434,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                       ? (lang === 'it' ? 'La trascrizione è pronta' : 'Your transcript is ready')
                       : (lang === 'it' ? 'La registrazione è pronta' : 'Your recording is ready')}
                 </h2>
-                <p id="meeting-preparation-description" className="text-xs text-text-secondary leading-relaxed mt-1 max-w-lg">
+                <p id="meeting-preparation-description" className={optionalSummary ? 'sr-only' : 'text-xs text-text-secondary leading-relaxed mt-1 max-w-lg'}>
                   {meeting.transcription
                     ? (lang === 'it'
                       ? 'Leggi il testo qui sotto. Se ti serve, puoi aggiungere una sintesi con decisioni e azioni.'
@@ -1420,7 +1447,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   <p className="text-[10px] text-warning mt-1 line-clamp-2">{latestPreparation.error}</p>
                 )}
                 {savedScreenshotCount > 0 && (
-                  <label className="mt-2 inline-flex items-center gap-2 text-[11px] text-text-secondary">
+                  <label className="inline-flex items-center gap-2 text-xs text-text-secondary">
                     <input
                       type="checkbox"
                       checked={canResumePreparation
@@ -1444,14 +1471,15 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 )}
               </div>
             </div>
-            <div className="flex w-full md:w-auto shrink-0 flex-col items-stretch gap-1.5">
+            <div className="flex max-w-full flex-col items-stretch gap-1.5">
               <Button
-                size="md"
+                size={optionalSummary ? 'sm' : 'md'}
+                variant={optionalSummary ? 'secondary' : 'primary'}
                 disabled={demoMode}
                 onClick={primaryIsTranscription ? startDefaultTranscription : startPreparation}
                 isLoading={busyAction === (primaryIsTranscription ? 'transcription' : 'meeting_preparation')}
                 aria-describedby="meeting-preparation-description"
-                className="shadow-cta"
+                className={optionalSummary ? undefined : 'shadow-cta'}
               >
                 {primaryIsTranscription
                   ? <FileText className="h-4 w-4" aria-hidden="true" />
@@ -1504,7 +1532,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
 
         {activeTab === 'analysis' && !isBusy && meeting.transcription && visualEvidenceCount > 0 && !visualEnabled && (
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border-subtle bg-bg-surface/30">
-            <div className="flex items-start gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="h-4 w-4 text-text-muted shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <h4 className="text-xs font-semibold text-text-primary">
@@ -1550,7 +1578,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
           </div>
         )}
 
-        <div className="flex flex-col gap-5 w-full">
+        <div className="flex flex-col gap-3 w-full">
           <div
             ref={tabListRef}
             className="flex border border-border-subtle bg-bg-surface/30 p-1 rounded-xl gap-1"
@@ -1602,14 +1630,6 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{hasCurrentNotes ? (lang === 'it' ? 'Note e azioni' : 'Notes & actions') : t('meeting.tabAnalysis')}</span>
-              {meeting.analysis_runs.length > 0 && (
-                <span className={cn(
-                  'ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold border',
-                  activeTab === 'analysis' ? 'bg-white/20 border-white/20 text-white' : 'bg-bg-elevated border-border-subtle text-text-secondary',
-                )}>
-                  {meeting.analysis_runs.length}
-                </span>
-              )}
             </button>
             <button
               type="button"
@@ -1632,7 +1652,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
             </button>
           </div>
 
-          <div className="flex flex-col gap-5 w-full">
+          <div className="flex flex-col gap-3 w-full">
             {activeTab === 'transcript' && (
               <div
                 id={panelId('transcript')}
@@ -1641,24 +1661,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 tabIndex={0}
                 className="surface-primary rounded-xl border border-border-subtle shadow-premium overflow-hidden"
               >
-                {meeting.transcription && !demoMode && (
-                  <div className="px-4 py-3 border-b border-border-subtle bg-bg-elevated flex items-center justify-between gap-3">
-                    <span className="text-xs text-text-secondary font-medium">
-                      {meeting.transcription?.text && (
-                        <span>
-                          {turnIndex?.word_count ?? meeting.transcription.text.split(/\s+/).filter(Boolean).length} {lang === 'it' ? 'parole' : 'words'}
-                        </span>
-                      )}
-                    </span>
-                    {turnCorrectionUndo?.meetingId === meeting.id &&
-                      turnCorrectionUndo.transcriptionId === (meeting.transcription?.id || meeting.transcription?.saved_id) && (
-                        <Button size="sm" variant="ghost" onClick={() => void undoTurnCorrection()}>
-                          {lang === 'it' ? 'Annulla ultima correzione' : 'Undo last speaker correction'}
-                        </Button>
-                      )}
-
-                  </div>
-                )}
+                {meeting.transcription && !demoMode && turnCorrectionUndo?.meetingId === meeting.id &&
+                  turnCorrectionUndo.transcriptionId === (meeting.transcription.id || meeting.transcription.saved_id) && (
+                    <Button size="sm" variant="ghost" onClick={() => void undoTurnCorrection()}>
+                      {lang === 'it' ? 'Annulla ultima correzione' : 'Undo last speaker correction'}
+                    </Button>
+                  )}
                 {speakerAutoLink?.meetingId === meeting.id &&
                   speakerAutoLink.transcriptionId === (meeting.transcription?.id || meeting.transcription?.saved_id) &&
                   speakerAutoLink.status === 'linked' && (
@@ -1718,7 +1726,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                     {lang === 'it' ? 'Caricamento interventi e voci…' : 'Loading turns and speakers…'}
                   </div>
                 ) : segmentCount > 0 && meeting.transcription ? (
-                  <div className="p-4 sm:p-5 bg-bg-elevated">
+                  <div className="p-3 bg-bg-elevated">
                     <TranscriptTextView
                       segments={meeting.transcription.segments || EMPTY_TURNS}
                       paged={pagedSource}
@@ -1782,10 +1790,12 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                 tabIndex={0}
                 className="surface-primary rounded-xl overflow-hidden border border-border-subtle shadow-premium"
               >
-                <div className="px-4 py-3 border-b border-border-subtle bg-bg-elevated flex items-center justify-between gap-3">
+                <div className="px-4 py-1 border-b border-border-subtle bg-bg-elevated flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-accent" aria-hidden="true" />
-                    <h3 className="text-sm font-semibold text-text-primary">{t('meeting.analysisTitle')}</h3>
+                    <h3 className="text-sm font-semibold text-text-primary">
+                      {analysisTypes.length === 1 ? analysisLabel(analysisTypes[0]) : t('meeting.analysisTitle')}
+                    </h3>
                   </div>
                   <div className="flex items-center gap-2">
                     {meeting.transcription && (
@@ -1843,34 +1853,30 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                         )}
                       </div>
                     )}
-                    <span className="text-xs text-text-muted border-l border-border-subtle pl-2.5">
-                      {meeting.analysis_runs.length} run
-                    </span>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-1 p-2 border-b border-border-subtle bg-bg-surface/50">
-                  {analysisTypes
-                    .filter((type) => meeting.latest_analysis?.[type] || (!Object.keys(meeting.latest_analysis || {}).length && type === 'meeting_brief'))
-                    .map((type) => {
-                      const run = meeting.latest_analysis?.[type];
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          onClick={() => setSelectedAnalysisType(type)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors duration-200 cursor-pointer ${
-                            selectedAnalysisType === type
-                              ? 'bg-accent text-white border-accent shadow-sm'
-                              : 'bg-bg-elevated text-text-secondary border-border-subtle hover:bg-bg-hover hover:text-text-primary'
-                          }`}
-                        >
-                          {analysisLabel(type)}
-                          {run && <CheckCircle2 className="inline-block ml-1.5 w-3.5 h-3.5 text-white" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                </div>
+                {analysisTypes.length > 1 && (
+                  <div className="flex flex-wrap gap-1 p-2 border-b border-border-subtle bg-bg-surface/50"
+                    role="group" aria-label={lang === 'it' ? 'Risultati disponibili' : 'Available results'}>
+                    {analysisTypes.map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setSelectedAnalysisType(type)}
+                        aria-pressed={selectedAnalysisType === type}
+                        className={cn(
+                          'px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer focus-visible:outline-border-focus',
+                          selectedAnalysisType === type
+                            ? 'bg-accent text-white border-accent shadow-sm'
+                            : 'bg-bg-elevated text-text-secondary border-border-subtle hover:bg-bg-hover hover:text-text-primary',
+                        )}
+                      >
+                        {analysisLabel(type)}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {(selectedRun?.speaker_source_validity?.status === 'stale' ||
                   selectedRun?.speaker_source_validity?.status === 'unverifiable') && (
@@ -1906,6 +1912,32 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                   <div className="min-w-0 p-4 sm:p-6 bg-bg-elevated min-h-[220px]" data-meeting-primary-notes="true">
                   {selectedRun ? (
                     selectedRun.result?.schema?.id === 'closedroom.meeting_notes' && selectedRun.result?.schema?.version === 2 ? (
+                      <NoteEvidenceContext.Provider value={meeting.transcription ? {
+                        active: quoteTime === null ? '' : quote?.group || '',
+                        select: (group, time) => {
+                          setTranscriptDemandOwner(recordingId);
+                          setQuote({ group, time, run: selectedRun.id });
+                        },
+                        dismiss: () => setQuote(null),
+                        content: (
+                          <>
+                            <p role="status" className="my-2 whitespace-pre-wrap break-words">
+                              {transcriptLoadError || quoteRead.error
+                                ? (lang === 'it' ? 'Contesto non disponibile.' : 'Context unavailable.')
+                                : !transcriptReady || quoteRead.loading
+                                  ? t('common.loading')
+                                  : quoteText || (lang === 'it' ? 'Nessun intervento vicino a questo punto.' : 'No nearby turns.')}
+                            </p>
+                            <Button size="sm" variant="secondary" onClick={() => {
+                              const time = quoteTime;
+                              selectTab('transcript');
+                              if (time !== null) setTranscriptJump({ time });
+                            }}>
+                              {lang === 'it' ? 'Mostra nella conversazione' : 'Show in conversation'}
+                            </Button>
+                          </>
+                        ),
+                      } : null}>
                       <StructuredNotesEditor
                         run={selectedRun}
                         analysisType={selectedAnalysisType}
@@ -1916,6 +1948,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
                         onOpenScreenshot={openKeyMoment}
                         readOnly={demoMode}
                       />
+                      </NoteEvidenceContext.Provider>
                     ) : (
                       <div className="max-w-none prose prose-invert prose-sm animate-in fade-in duration-200">
                         {renderMarkdown(runMarkdown(selectedRun))}
@@ -2662,6 +2695,7 @@ export default function MeetingDetailPage({ recordingId, navigateTo, onBack, bac
         </DialogContent>
       </Dialog>
 
+      {privacy.dialog}
       <AnalysisSetupModal
         isOpen={analysisSetupOpen}
         onConfirm={(selection) => {

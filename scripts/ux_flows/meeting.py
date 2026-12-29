@@ -110,6 +110,37 @@ def summary(page):
     expect(page.locator("#meeting-tab-analysis")).to_have_attribute("aria-selected", "true")
     page.get_by_text("Review the launch plan.", exact=False).first.wait_for()
 
+    expect(page.get_by_role("group", name="Available results")).to_have_count(0)
+
+    def structured(route):
+        meeting = route.fetch().json()
+        action = dict(item_id="a1", text="Draft the brief", generated_hash="test", source_refs=[])
+        generated = dict(summary=dict(text="Review the launch plan."), actions=[action], decisions=[], risks=[])
+        result = dict(schema=dict(id="closedroom.meeting_notes", version=2), generated=generated,
+                      effective={**generated, "actions": [{**action, "text": "Updated task"}]})
+        brief = dict(id="brief", recording_id=meeting["id"], status="completed", analysis_type="meeting_brief",
+                     result=result, created_at=1788627601)
+        minutes = {**brief, "id": "minutes", "analysis_type": "meeting_minutes",
+                   "result": None, "result_markdown": "Review minutes."}
+        route.fulfill(json={**meeting, "analysis_runs": [brief, minutes],
+                            "latest_analysis": {"meeting_brief": brief, "meeting_minutes": minutes}})
+
+    page.route("**/v1/meetings/e2e-meeting", structured)
+    page.set_viewport_size({"width": 640, "height": 480})
+    page.reload()
+    tab(page, "analysis")
+    button(page, "Actions · 1").press("Enter")
+    expect(page.get_by_role("heading", name="Actions · 1")).to_be_focused()
+    notes = page.locator("[data-structured-notes]")
+    expect(notes).to_contain_text("Updated task")
+    expect(notes).to_contain_text("Owner: Not specified")
+    expect(notes.get_by_role("heading", name="Decisions · 0")).to_have_count(0)
+    button(page, "Minutes").click()
+    expect(button(page, "Minutes")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("Review minutes.", exact=True)).to_be_visible()
+    button(page, "Brief").click()
+    expect(notes).to_be_visible()
+
 
 def timeline(page):
     def timed_text(route):
@@ -146,6 +177,17 @@ def timeline(page):
 
 def details(page):
     tab(page, "transcript")
+    disclosure = page.locator("#meeting-sources-heading button")
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    moment = page.locator('[data-key-moment-id="synthetic-shared-key"]')
+    expect(moment).to_be_visible()
+    disclosure.press("Enter")
+    expect(disclosure).to_have_attribute("aria-expanded", "true")
+    expect(moment).to_contain_text("Open moment")
+    disclosure.press("Space")
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    expect(moment).to_be_visible()
+    expect(disclosure).to_be_focused()
     button(page, "Details").click()
     page.locator('button[aria-label="Chiudi"]').first.click()
     button(page, "Rename meeting").click()
