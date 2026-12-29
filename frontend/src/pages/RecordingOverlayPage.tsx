@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiClient, CaptureDisplay } from '../api/apiClient';
+import { AudioSourceWarning } from '../components/recording/AudioSourceWarning';
 import { RecordingOverlayActions } from '../components/recording/RecordingOverlayActions';
 import { RecordingOverlayNoteComposer } from '../components/recording/RecordingOverlayNoteComposer';
 import { useTranslation } from '../i18n/i18n';
@@ -846,9 +847,6 @@ export default function RecordingOverlayPage() {
     ? displayName(selectedDisplay, selectedDisplayIndex)
     : (displays.length > 0 ? 'Choose screen' : 'Screen unavailable');
 
-  const degradedSources = (Object.entries(audioSourceHealth) as Array<[keyof AudioSourceHealth, AudioSourceHealth['mic']]>)
-    .filter(([, state]) => state !== 'healthy')
-    .map(([source]) => t(source === 'mic' ? 'recording.sourceMic' : 'recording.sourceSystem'));
   const micHealth = getDeviceHealth(signalLevelMic);
   const systemHealth = getDeviceHealth(signalLevelSystem);
 
@@ -881,13 +879,8 @@ export default function RecordingOverlayPage() {
           <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60">
             {isStopping ? (lang === 'it' ? 'Salvataggio' : 'Finalizing') : isRecording ? 'REC' : t('recording.statusReady')}
           </span>
-          {isRecording && degradedSources.length > 0 && (
-            <span role="status" aria-live="polite" className="truncate rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-200"
-              title={`${t('recording.sourceDegraded')} ${degradedSources.join(', ')}`}>
-              {t('recording.sourceDegraded')}
-            </span>
-          )}
-          {isExpanded && (
+          {isRecording && !isStopping && <AudioSourceWarning compact health={audioSourceHealth} mode={captureMode} />}
+          {isExpanded && audioSourceHealth.mic === 'healthy' && audioSourceHealth.system === 'healthy' && (
             <span className="max-w-[150px] truncate text-[10px] text-white/55" title={title}>
               {title || t('recording.noActiveRecording')}
             </span>
@@ -922,21 +915,22 @@ export default function RecordingOverlayPage() {
 
       {(errorMsg || warnings.length > 0) && (
         <div
-          className={`mt-1.5 flex min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[9px] ${
+          role={errorMsg ? 'alert' : 'status'}
+          className={`mt-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] ${
             errorMsg
-              ? 'border-red-400/25 bg-red-400/10 text-red-100'
-              : 'border-amber-300/20 bg-amber-300/10 text-amber-100'
+              ? 'bg-[var(--cr-danger-bg)] text-[color:var(--cr-danger)]'
+              : 'bg-[var(--cr-warning-bg)] text-[color:var(--cr-warning)]'
           }`}
         >
           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-0 flex-1 truncate" title={errorMsg || warnings[warnings.length - 1]}>
             {errorMsg || warnings[warnings.length - 1]}
           </span>
           {errorMsg && (
             <button
               type="button"
               onClick={() => setErrorMsg(null)}
-              className="shrink-0 text-white/45 hover:text-white"
+              className="shrink-0 text-current"
               aria-label={lang === 'it' ? 'Nascondi errore' : 'Dismiss error'}
             >
               <X className="h-3 w-3" />

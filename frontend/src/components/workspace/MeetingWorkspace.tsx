@@ -220,6 +220,12 @@ export function AdvancedDetailsAccordion({
   );
 }
 
+const analysisLabelsIt: Record<string, string> = {
+  meeting_brief: 'Sintesi', action_items: 'Attività', decisions: 'Decisioni',
+  risks_blockers: 'Rischi', meeting_minutes: 'Verbale', open_questions: 'Domande',
+  project_update: 'Progetto', custom_question: 'Domanda personalizzata',
+};
+
 export function MeetingCard({
   meeting,
   lang,
@@ -251,7 +257,7 @@ export function MeetingCard({
     recorded: { label: t('workspace.statusRecorded'), variant: 'idle' as const },
     transcribed: { label: t('workspace.statusTranscribed'), variant: 'info' as const },
     analyzing: { label: t('workspace.statusAnalyzing'), variant: 'warning' as const },
-    ready: { label: t('workspace.statusReady'), variant: 'success' as const },
+    ready: { label: lang === 'it' ? 'Appunti pronti' : t('workspace.statusReady'), variant: 'success' as const },
     failed: { label: t('workspace.statusFailed'), variant: 'danger' as const },
   }[meeting.status] || { label: meeting.status, variant: 'idle' as const };
 
@@ -259,18 +265,9 @@ export function MeetingCard({
   const analysisTypes = Object.keys(meeting.latest_analysis || {});
   
   return (
-    <article className="metric-card group rounded-xl border border-border-subtle px-4 py-3 transition-premium hover-lift hover:border-border-focus hover:bg-bg-hover">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 flex-1 gap-3">
-          <button
-            type="button"
-            onClick={onOpen}
-            className="mt-0.5 hidden h-10 w-10 shrink-0 place-items-center rounded-xl border border-border-subtle bg-bg-glass text-accent shadow-[inset_0_1px_0_var(--surface-highlight)] transition-colors hover:border-border-focus hover:text-accent sm:grid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-            title={lang === 'it' ? 'Apri meeting' : 'Open meeting'}
-            aria-label={lang === 'it' ? 'Apri meeting' : 'Open meeting'}
-          >
-            <FileAudio className="h-4 w-4" />
-          </button>
+    <article className="group min-w-0 py-3 first:pt-1 last:pb-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-[1_1_18rem] gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {isEditing ? (
@@ -289,12 +286,12 @@ export function MeetingCard({
                   </div>
                 </div>
               ) : (
-                <div className="flex min-w-0 items-center gap-2 group/title">
+                <div className="flex min-w-0 items-center gap-1">
                   <button
                     type="button"
                     data-return-row="today"
                     onClick={onOpen}
-                    className="truncate text-left text-sm font-semibold text-text-primary transition-colors hover:text-accent focus-visible:outline-none focus-visible:underline"
+                    className="min-w-0 [overflow-wrap:anywhere] text-left text-sm font-semibold text-text-primary transition-colors hover:text-accent focus-visible:outline-none focus-visible:underline"
                     title={lang === 'it' ? 'Apri meeting' : 'Open meeting'}
                   >
                     {meetingTitle(meeting)}
@@ -306,7 +303,7 @@ export function MeetingCard({
                       onRename();
                     }}
                     disabled={demoMode}
-                    className="text-text-muted transition-colors hover:text-text-primary opacity-0 group-hover/title:opacity-100 focus:opacity-100"
+                    className="shrink-0 rounded-md p-1 text-text-muted hover:text-text-primary disabled:hidden"
                     aria-label={lang === 'it' ? 'Rinomina meeting' : 'Rename meeting'}
                   >
                     <Edit3 className="h-3.5 w-3.5" />
@@ -325,7 +322,7 @@ export function MeetingCard({
                 {duration > 0 ? `${Math.round(duration / 60)} min` : t('projects.durationNotAvailable')}
               </span>
               {meeting.project_name && (
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
                   <FolderKanban className="h-3.5 w-3.5" />
                   {meeting.project_name}
                 </span>
@@ -333,56 +330,40 @@ export function MeetingCard({
             </div>
           </div>
         </div>
-        <div className="flex flex-col gap-2 lg:min-w-[200px] lg:items-end">
-          <div className="flex flex-wrap gap-1.5 lg:justify-end">
-            {meeting.transcription && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-success/25 bg-success/10 px-2 py-1 text-[11px] text-success">
-                <CheckCircle2 className="h-3 w-3" />
-                {t('workspace.transcriptionBadge')}
-              </span>
-            )}
-            {analysisTypes.slice(0, 3).map((type) => (
-              <span key={type} className="rounded-md border border-border-subtle bg-bg-surface px-2 py-1 text-[11px] text-text-secondary">
-                {ANALYSIS_TYPE_LABELS[type] || type}
-              </span>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
-            <Button size="sm" className="flex-1 lg:flex-initial lg:px-4" onClick={onOpen}>
-              {lang === 'it' ? 'Apri' : 'Open'}
-            </Button>
+        {!isEditing && (
+          <div className="flex flex-wrap items-center gap-2">
             {!meeting.transcription && onTranscribe && !demoMode && (
-              <Button size="sm" variant="secondary" className="flex-1 lg:flex-initial lg:px-3" onClick={onTranscribe}>
+              <Button size="sm" variant="secondary" onClick={onTranscribe}>
                 {lang === 'it' ? 'Trascrivi' : 'Transcribe'}
               </Button>
             )}
+            <Button size="sm" variant="ghost" onClick={onOpen}>
+              {lang === 'it' ? 'Apri' : 'Open'}
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
-        </div>
+        )}
       </div>
-
-      {/* Action Required Banner inside card */}
-      {meeting.status !== 'ready' && meeting.status !== 'recording' && meeting.status !== 'analyzing' && (
-        <div className={cn(
-          "mt-3 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs text-text-primary animate-in fade-in duration-200",
-          !meeting.transcription
-            ? "border-warning/20 bg-warning/5"
-            : "border-info/20 bg-info/5"
-        )}>
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className={cn(
-              "h-3.5 w-3.5 shrink-0",
-              !meeting.transcription ? "text-warning" : "text-info"
-            )} />
-            <span className={cn("font-semibold", !meeting.transcription ? "text-warning" : "text-info")}>
-              {lang === 'it' ? 'Da completare:' : 'To complete:'}
-            </span>
-            <span className="truncate text-text-secondary">
-              {!meeting.transcription
-                ? (lang === 'it' ? 'Trascrizione mancante (richiede Whisper)' : 'Missing transcription (requires Whisper)')
-                : (lang === 'it' ? 'Analisi AI / Insight da completare' : 'AI analysis / Insights to complete')}
-            </span>
-          </div>
-        </div>
+      {meeting.status === 'failed' && (
+        <p className="mt-2 flex items-center gap-2 text-sm text-[var(--cr-danger)]">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {lang === 'it' ? 'Apri la riunione per verificare l’errore.' : 'Open the meeting to review the error.'}
+        </p>
+      )}
+      {analysisTypes.length > 0 && (
+        <details className="mt-1 text-xs text-text-secondary">
+          <summary className="w-fit cursor-pointer rounded py-1 hover:text-text-primary">
+            {lang === 'it' ? 'Contenuti disponibili' : 'Available content'} ({analysisTypes.length + Number(!!meeting.transcription)})
+          </summary>
+          <ul className="flex flex-wrap gap-2 py-1">
+            {meeting.transcription && <li>{t('workspace.transcriptionBadge')}</li>}
+            {analysisTypes.map((type) => (
+              <li key={type} className="border-l border-border-subtle pl-2">
+                {(lang === 'it' && analysisLabelsIt[type]) || ANALYSIS_TYPE_LABELS[type] || type}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </article>
   );

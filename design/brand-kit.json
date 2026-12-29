@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "0.5.0",
+  "contract_version": "0.6.0",
   "product_name": "ClosedRoom",
   "assets": {
     "logo_primary": "frontend/public/logo-light.png and frontend/public/logo-dark.png",
@@ -15,6 +15,7 @@
   },
   "tokens": {
     "colors": {
+      "source": "frontend/src/index.css --cr-source",
       "surface": "frontend/src/index.css --bg-surface",
       "surface_elevated": "frontend/src/index.css --bg-elevated",
       "text_primary": "frontend/src/index.css --text-primary",

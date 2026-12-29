@@ -1,3 +1,4 @@
+import { ProcessingNotice } from '../../../components/ProcessingNotice';
 import React from 'react';
 import type { Recording } from '../../../api/apiClient';
 import { Card } from '../../../components/ui/Card';
@@ -81,7 +82,7 @@ export default function ConfigureStep({
   audioRef,
   startTranscription,
 }: ConfigureStepProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
 
   return (
     <div className="flex flex-col gap-5 animate-in fade-in duration-150">
@@ -140,34 +141,38 @@ export default function ConfigureStep({
                   ))}
                 </Select>
 
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="model-select" className="text-sm font-medium text-text-secondary flex justify-between">
-                    <span>{t('transcription.modelLabel')}</span>
-                    <span className="text-[10px] font-bold text-text-muted">{modelCacheStatus}</span>
-                  </label>
-                  <Select id="model-select" value={targetModel} onChange={(e) => setTargetModel(e.target.value)}>
-                    {MODELS.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+                <details className="cr-disclosure md:col-span-2">
+                  <summary>{lang === 'it' ? 'Modello e temperatura' : 'Model and temperature'} · {modelCacheStatus}</summary>
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="model-select" className="text-sm font-medium text-text-secondary flex justify-between">
+                      <span>{t('transcription.modelLabel')}</span>
+                      <span className="text-[10px] font-bold text-text-muted">{modelCacheStatus}</span>
+                    </label>
+                    <Select id="model-select" value={targetModel} onChange={(e) => setTargetModel(e.target.value)}>
+                      {MODELS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
 
-                <Input
-                  label={t('transcription.temperatureLabel')}
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="1"
-                  placeholder="Auto"
-                  value={temperature}
-                  onChange={(e) => setTemperature(e.target.value)}
-                />
+                  <Input
+                    label={t('transcription.temperatureLabel')}
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="1"
+                    placeholder="Auto"
+                    value={temperature}
+                    onChange={(e) => setTemperature(e.target.value)}
+                  />
+                </details>
               </>
             )}
           </div>
 
+          <ProcessingNotice speechmatics={asrProvider === 'speechmatics' || diarizationProvider === 'speechmatics'} />
           {asrProvider === 'speechmatics' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Select label="Speechmatics region" value={speechmaticsRegion} onChange={(e) => setSpeechmaticsRegion(e.target.value)}>

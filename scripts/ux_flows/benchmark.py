@@ -16,7 +16,7 @@ CASES = {
     "home": ("archive_search", "#home", "[data-tour=today-meetings]"),
     "settings": ("workspace_coherence", "#settings", "#settings-recordings-dir"),
     "transcript": ("saved_meeting", "#meeting/e2e-meeting", "#meeting-tab-transcript"),
-    "recording": ("record_while_ai_busy", "#recording", "#new-meeting-project"),
+    "recording": ("record_while_ai_busy", "#recording", "[data-recording-readiness], #new-meeting-project"),
 }
 
 # The second animation frame includes the first paint after the target appears.

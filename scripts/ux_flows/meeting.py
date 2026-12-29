@@ -146,6 +146,17 @@ def timeline(page):
 
 def details(page):
     tab(page, "transcript")
+    disclosure = page.locator("#meeting-sources-heading button")
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    moment = page.locator('[data-key-moment-id="synthetic-shared-key"]')
+    expect(moment).to_be_visible()
+    disclosure.press("Enter")
+    expect(disclosure).to_have_attribute("aria-expanded", "true")
+    expect(moment).to_contain_text("Open moment")
+    disclosure.press("Space")
+    expect(disclosure).to_have_attribute("aria-expanded", "false")
+    expect(moment).to_be_visible()
+    expect(disclosure).to_be_focused()
     button(page, "Details").click()
     page.locator('button[aria-label="Chiudi"]').first.click()
     button(page, "Rename meeting").click()

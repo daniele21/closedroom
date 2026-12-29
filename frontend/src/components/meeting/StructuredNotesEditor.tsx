@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { createContext, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Clock3, Image as ImageIcon, Pencil, RotateCcw, Save, StickyNote, X } from 'lucide-react';
 
 import type { AnalysisRun, RecordingScreenshot } from '../../api/apiClient';
@@ -53,20 +53,40 @@ function formatTimestamp(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+// The meeting owns transcript hydration and playback. Show context only for the chosen quote.
+export const NoteEvidenceContext = createContext<{
+  active: string;
+  select: (id: string, time: number) => void;
+  dismiss: () => void;
+  content: ReactNode;
+} | null>(null);
+
+const sourceButton = 'inline-flex max-w-full items-center gap-1 rounded-lg bg-[var(--cr-source-bg)] px-2 py-1 text-xs font-medium text-[color:var(--cr-source)] hover:underline focus-visible:ring-2 focus-visible:ring-border-focus';
+
 function EvidenceRefs({
+  lang,
   refs,
   onSeek,
   screenshots,
   onOpenScreenshot,
 }: {
+  lang: string;
   refs?: StructuredNoteSourceRef[];
   onSeek: (seconds: number) => void;
   screenshots: RecordingScreenshot[];
   onOpenScreenshot?: (screenshot: RecordingScreenshot) => void;
 }) {
+  const evidence = useContext(NoteEvidenceContext);
+  const group = useId();
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const expanded = evidence?.active === group;
+  const close = () => {
+    evidence?.dismiss();
+    opener.current?.focus();
+  };
   if (!refs?.length) return null;
   return (
-    <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Source evidence">
+    <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={lang === 'it' ? 'Fonti' : 'Source evidence'}>
       {refs.map((ref, index) => {
         if (ref.source_type === 'screenshot' || ref.screenshot_id) {
           const screenshot = screenshots.find((item) => item.screenshot_id === ref.screenshot_id);
@@ -76,12 +96,12 @@ function EvidenceRefs({
             return (
               <span
                 key={`${ref.screenshot_id || 'visual'}-${index}`}
-                className="inline-flex items-center gap-1 rounded-md border border-cyan-500/20 bg-cyan-500/5 px-2 py-1 text-[10px] font-medium text-text-muted"
-                title={ref.machine_interpreted ? 'Machine-interpreted local visual evidence' : undefined}
+                className="inline-flex items-center gap-1 rounded-md bg-bg-elevated px-2 py-1 text-xs text-text-secondary"
+                title={ref.machine_interpreted ? (lang === 'it' ? 'Interpretazione visiva locale' : 'Machine-interpreted local visual evidence') : undefined}
               >
                 <ImageIcon className="h-3 w-3" aria-hidden="true" />
                 {label}
-                {!screenshot?.available && ' · non disponibile'}
+                {!screenshot?.available && (lang === 'it' ? ' · non disponibile' : ' · unavailable')}
               </span>
             );
           }
@@ -90,8 +110,10 @@ function EvidenceRefs({
               key={`${ref.screenshot_id}-${index}`}
               type="button"
               onClick={() => onOpenScreenshot(screenshot)}
-              className="inline-flex items-center gap-1 rounded-md border border-cyan-500/25 bg-cyan-500/5 px-2 py-1 text-[10px] font-medium text-cyan-700 transition-colors hover:bg-cyan-500/10 dark:text-cyan-300"
-              title={ref.machine_interpreted ? 'Apri evidenza visuale interpretata localmente' : 'Apri screenshot'}
+              className={sourceButton}
+              title={ref.machine_interpreted
+                ? (lang === 'it' ? 'Apri evidenza visuale interpretata localmente' : 'Open locally interpreted screenshot')
+                : (lang === 'it' ? 'Apri screenshot' : 'Open screenshot')}
             >
               <ImageIcon className="h-3 w-3" aria-hidden="true" />
               {label}
@@ -101,13 +123,13 @@ function EvidenceRefs({
 
         if (ref.source_type === 'user_note' || ref.note_id) {
           const timestamp = typeof ref.timestamp === 'number' ? ref.timestamp : null;
-          const label = `Your note${timestamp !== null ? ` · ${formatTimestamp(timestamp)}` : ''}`;
+          const label = `${lang === 'it' ? 'La tua nota' : 'Your note'}${timestamp !== null ? ` · ${formatTimestamp(timestamp)}` : ''}`;
           if (timestamp === null) {
             return (
               <span
                 key={`${ref.note_id || 'user-note'}-${index}`}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1 text-[10px] font-medium text-amber-700 dark:text-amber-300"
-                title="User-authored meeting note"
+                className="inline-flex items-center gap-1 rounded-md bg-bg-elevated px-2 py-1 text-xs text-text-secondary"
+                title={lang === 'it' ? 'Nota personale' : 'User-authored meeting note'}
               >
                 <StickyNote className="h-3 w-3" aria-hidden="true" />
                 {label}
@@ -119,8 +141,8 @@ function EvidenceRefs({
               key={`${ref.note_id || 'user-note'}-${index}`}
               type="button"
               onClick={() => onSeek(timestamp)}
-              className="inline-flex items-center gap-1 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1 text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-300"
-              title="Play the moment marked by this user note"
+              className={sourceButton}
+              title={lang === 'it' ? 'Ascolta il momento annotato' : 'Play the moment marked by this user note'}
             >
               <StickyNote className="h-3 w-3" aria-hidden="true" />
               {label}
@@ -135,7 +157,7 @@ function EvidenceRefs({
           return (
             <span
               key={`${ref.segment_id ?? 'spoken'}-${index}`}
-              className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-bg-surface px-2 py-1 text-[10px] font-medium text-text-muted"
+              className="inline-flex items-center gap-1 rounded-md bg-bg-elevated px-2 py-1 text-xs text-text-secondary"
             >
               <Clock3 className="h-3 w-3" aria-hidden="true" />
               {label}
@@ -146,15 +168,35 @@ function EvidenceRefs({
           <button
             key={`${ref.segment_id ?? ref.source_id}-${index}`}
             type="button"
-            onClick={() => onSeek(ref.start as number)}
-            className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-bg-surface px-2 py-1 text-[10px] font-medium text-accent transition-colors hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
-            title="Play source evidence"
+            onClick={(event) => {
+              opener.current = event.currentTarget;
+              onSeek(ref.start as number);
+              evidence?.select(group, ref.start as number);
+            }}
+            aria-controls={expanded ? group : undefined}
+            className={sourceButton}
+            title={lang === 'it' ? 'Ascolta la fonte' : 'Play source evidence'}
           >
             <Clock3 className="h-3 w-3" aria-hidden="true" />
             {label}
           </button>
         );
       })}
+      {expanded && (
+        <div id={group} className="w-full rounded-lg bg-[var(--cr-source-bg)] p-3 text-sm text-text-primary"
+          onKeyDown={event => {
+            if (event.key === 'Escape') { event.stopPropagation(); close(); }
+          }}>
+          <div className="flex items-center justify-between gap-2 text-[color:var(--cr-source)]">
+            <strong>{lang === 'it' ? 'Contesto nella trascrizione' : 'Transcript context'}</strong>
+            <button type="button" className="rounded p-1" onClick={close}
+              aria-label={lang === 'it' ? 'Chiudi fonte' : 'Close source'}>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          {evidence.content}
+        </div>
+      )}
     </div>
   );
 }
@@ -286,7 +328,7 @@ export function StructuredNotesEditor({
     return (
       <div key={item.item_id} className="rounded-xl border border-border-subtle bg-bg-surface/50 p-4">
         {conflict && (
-          <div className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3" role="status">
+          <div className="mb-3 rounded-lg border-l-4 border-[var(--cr-warning)] bg-[var(--cr-warning-bg)] p-3" role="status">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
               <div className="min-w-0 flex-1">
@@ -399,6 +441,7 @@ export function StructuredNotesEditor({
                   </div>
                 )}
                 <EvidenceRefs
+                  lang={lang}
                   refs={sourceItem.source_refs || item.source_refs}
                   onSeek={onSeek}
                   screenshots={screenshots}
@@ -467,7 +510,7 @@ export function StructuredNotesEditor({
 
       {showSummary && generated.summary?.text && (
         <section className="rounded-2xl border border-accent/20 bg-accent-soft p-4">
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-accent">
+          <h4 className="mb-2 text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Sintesi' : 'Summary'}
           </h4>
           <div className="space-y-2">
@@ -476,6 +519,7 @@ export function StructuredNotesEditor({
               <EvidenceBasis basis={generated.summary.evidence_basis} lang={lang} />
             </div>
             <EvidenceRefs
+              lang={lang}
               refs={generated.summary.source_refs}
               onSeek={onSeek}
               screenshots={screenshots}
@@ -488,7 +532,7 @@ export function StructuredNotesEditor({
       <div className={showActions && showDecisions ? 'grid gap-5 xl:grid-cols-2' : 'contents'}>
         {showDecisions && (
           <section className="min-w-0">
-            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+            <h4 className="mb-2 text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Decisioni' : 'Decisions'} · {decisions.length}
             </h4>
             <div className="flex flex-col gap-2">
@@ -503,7 +547,7 @@ export function StructuredNotesEditor({
 
         {showActions && (
           <section className="min-w-0">
-            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+            <h4 className="mb-2 text-sm font-semibold text-text-primary">
               {lang === 'it' ? 'Azioni' : 'Actions'} · {actions.length}
             </h4>
             <div className="flex flex-col gap-2">
@@ -519,7 +563,7 @@ export function StructuredNotesEditor({
       </div>
       {missingConflicts.length > 0 && (
         <section data-note-conflict="item-missing">
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-warning">
+          <h4 className="mb-2 text-sm font-semibold text-[color:var(--cr-warning)]">
             {lang === 'it' ? 'Correzioni da verificare' : 'Edits to review'}
           </h4>
           <div className="flex flex-col gap-2">
@@ -530,7 +574,7 @@ export function StructuredNotesEditor({
               return (
                 <div
                   key={`${conflict.item_kind}:${conflict.item_id}`}
-                  className="rounded-xl border border-warning/40 bg-warning/10 p-4"
+                  className="rounded-xl border-l-4 border-[var(--cr-warning)] bg-[var(--cr-warning-bg)] p-4"
                   role="status"
                 >
                   <div className="flex items-start gap-2">
@@ -557,6 +601,7 @@ export function StructuredNotesEditor({
                         </div>
                       )}
                       <EvidenceRefs
+                        lang={lang}
                         refs={sourceItem?.source_refs}
                         onSeek={onSeek}
                         screenshots={screenshots}
@@ -585,18 +630,19 @@ export function StructuredNotesEditor({
 
       {showRisks && (
         <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-text-muted">
+          <h4 className="mb-2 text-sm font-semibold text-text-primary">
             {lang === 'it' ? 'Rischi e blocchi' : 'Risks and blockers'}
           </h4>
           <div className="flex flex-col gap-2">
             {risks.length ? risks.map((item) => (
-              <div key={item.item_id} className="rounded-xl border border-border-subtle bg-bg-surface/50 p-4">
+              <div key={item.item_id} className="rounded-xl border-l-4 border-warning bg-[var(--cr-warning-bg)] p-4">
                 <div className="flex flex-wrap items-start gap-2">
                   <p className="min-w-0 flex-1 text-sm leading-relaxed text-text-primary">{item.text}</p>
                   <EvidenceBasis basis={item.evidence_basis} lang={lang} />
                 </div>
                 {item.impact && <p className="mt-1 text-[11px] text-text-muted">{item.impact}</p>}
                 <EvidenceRefs
+                  lang={lang}
                   refs={item.source_refs}
                   onSeek={onSeek}
                   screenshots={screenshots}
