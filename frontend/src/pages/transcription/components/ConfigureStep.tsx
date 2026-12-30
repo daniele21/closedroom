@@ -32,6 +32,7 @@ interface ConfigureStepProps {
   setDiarizationProvider: (provider: string) => void;
   visualIntelligenceEnabled: boolean;
   setVisualIntelligenceEnabled: (enabled: boolean) => void;
+  tiny: { active: boolean; issue: string; description: string };
   modelCacheStatus: string;
   temperature: string;
   setTemperature: (temp: string) => void;
@@ -69,6 +70,7 @@ export default function ConfigureStep({
   setDiarizationProvider,
   visualIntelligenceEnabled,
   setVisualIntelligenceEnabled,
+  tiny,
   modelCacheStatus,
   temperature,
   setTemperature,
@@ -154,7 +156,11 @@ export default function ConfigureStep({
                   </Select>
                 </div>
 
-                <Input
+                {tiny.active ? (
+                  <p role="status" className={tiny.issue ? 'text-sm text-warning' : 'text-sm text-text-secondary'}>
+                    {tiny.issue || tiny.description}
+                  </p>
+                ) : <Input
                   label={t('transcription.temperatureLabel')}
                   type="number"
                   step="0.1"
@@ -163,7 +169,7 @@ export default function ConfigureStep({
                   placeholder="Auto"
                   value={temperature}
                   onChange={(e) => setTemperature(e.target.value)}
-                />
+                />}
               </>
             )}
           </div>
@@ -243,6 +249,7 @@ export default function ConfigureStep({
                 checked={wordTimestamps}
                 onChange={(e) => setWordTimestamps(e.target.checked)}
               />
+              {!tiny.active && <>
               <Checkbox
                 variant="toggle"
                 label={t('transcription.conditionLabel')}
@@ -255,6 +262,7 @@ export default function ConfigureStep({
                 checked={vadGuided}
                 onChange={(e) => setVadGuided(e.target.checked)}
               />
+              </>}
             </div>
           )}
         </Card>
@@ -271,7 +279,7 @@ export default function ConfigureStep({
               if (Number.isFinite(duration)) onAudioDuration(duration);
             }} controls className="w-full mt-2" />
 
-            <Button size="lg" className="w-full mt-4" onClick={startTranscription}>
+            <Button size="lg" className="w-full mt-4" disabled={Boolean(tiny.issue)} onClick={startTranscription}>
               🚀 {t('transcription.btnTranscribeAudio')}
             </Button>
           </Card>

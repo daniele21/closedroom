@@ -5,6 +5,7 @@ import math
 import re
 from typing import Any
 
+from local_asr_server.asr_models import TINYASR_MODEL, TINYASR_LANGUAGES
 from local_asr_server.asr_provider import normalize_asr_provider, speechmatics_options_from_settings
 from local_asr_server.env import get_env_var
 from local_asr_server.schemas import SettingsRequest
@@ -130,6 +131,13 @@ class SettingsService:
             speechmatics_options_from_settings(current)
         except ValueError as exc:
             raise InvalidSettings(str(exc)) from exc
+        if (current.get("asr_provider") == "local" and current.get("default_model") == TINYASR_MODEL
+                and patch.keys() & {"default_model", "default_task", "default_language", "asr_provider"}):
+            from local_asr_server.tinyasr import installed
+            if current.get("default_language") not in TINYASR_LANGUAGES or current.get("default_task") != "transcribe":
+                raise InvalidSettings("TinyASR requires transcription in it, en, es or pt.")
+            if not installed():
+                raise InvalidSettings("TinyASR is not installed in this build.")
         self._validate_choices(current)
 
         save_settings(current)

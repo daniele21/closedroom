@@ -10,7 +10,6 @@ on:
 permissions:
   actions: read
   contents: read
-  statuses: read
 
 concurrency:
   group: closedroom-preflight-${{ github.event.pull_request.number || github.ref }}
@@ -152,73 +151,47 @@ jobs:
     needs: [select, reuse]
     if: >-
       ${{ needs.select.result == 'success' && contains(needs.select.outputs.required_gates, 'source-tests') && needs.reuse.outputs.reused != 'true' }}
-    # Only orchestration runs in this source repository. All Mac checks execute
-    # on local-runner-infra, where self-hosted registrations actually live.
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ needs.select.outputs.head_sha }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
-      - name: Reject untrusted PR commits before shared-Mac execution
-        shell: bash
+      - name: Validate source identity
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           SOURCE_REPO: ${{ github.repository }}
-          SOURCE_SHA: ${{ needs.select.outputs.head_sha }}
+        shell: bash
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" && "$PR_HEAD_REPO" != "$SOURCE_REPO" ]]; then
-            echo "::error::Fork pull requests must never execute on the nonisolated shared Mac" >&2
+            echo "::error::Only same-repository revisions can run this preflight" >&2
             exit 2
           fi
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 2
-
-      - name: Dispatch exact HEAD to central Mac and await real source status
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.CENTRAL_DISPATCH_TOKEN }}
-          STATUS_TOKEN: ${{ github.token }}
-          SOURCE_REPO: ${{ github.repository }}
-          SOURCE_SHA: ${{ needs.select.outputs.head_sha }}
-          CENTRAL_REPO: daniele21/local-runner-infra
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.head_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Prepare ephemeral Mac dependencies
         run: |
           set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::CENTRAL_DISPATCH_TOKEN is missing; cannot route to central Mac CI" >&2
-            exit 2
-          fi
-          if [[ -z "$STATUS_TOKEN" ]]; then
-            echo "::error::Missing source status-read credential" >&2
-            exit 2
-          fi
-
-          # Ignore old statuses for this SHA: dispatch acceptance != validation.
-          status_endpoint="repos/$SOURCE_REPO/commits/$SOURCE_SHA/statuses?per_page=100"
-          baseline=$(GH_TOKEN="$STATUS_TOKEN" gh api "$status_endpoint" \
-            --jq '[.[] | select(.context == "local-ci/mac") | .id] | max // 0')
-          gh api --method POST "repos/$CENTRAL_REPO/dispatches" \
-            -f event_type=run-ci \
-            -f "client_payload[repository]=$SOURCE_REPO" \
-            -f "client_payload[sha]=$SOURCE_SHA"
-          echo "Central Mac request accepted for $SOURCE_REPO@$SOURCE_SHA"
-          echo "Waiting for a NEW local-ci/mac status (baseline=$baseline); dispatch alone cannot PASS"
-
-          deadline=$((SECONDS + 3300))
-          while (( SECONDS < deadline )); do
-            latest=$(GH_TOKEN="$STATUS_TOKEN" gh api "$status_endpoint" \
-              --jq "[.[] | select(.context == \"local-ci/mac\" and .id > $baseline)][0] // {}")
-            state=$(jq -r '.state // "absent"' <<<"$latest")
-            target=$(jq -r '.target_url // ""' <<<"$latest")
-            if [[ "$state" == "success" ]]; then
-              echo "Central Mac tests PASS on exact source SHA: $target"
-              exit 0
-            elif [[ "$state" == "failure" || "$state" == "error" ]]; then
-              echo "::error::Central Mac tests $state on exact source SHA: $target" >&2
-              exit 1
-            fi
-            sleep 20
-          done
-          echo "::error::No successful central Mac result within 55 minutes; runner offline/queued or status not reported" >&2
-          exit 1
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          # The locked local-llm-server revision is now hosted by korgis.
+          git config --global url.https://github.com/daniele21/korgis.git.insteadOf https://github.com/daniele21/local-llm-server.git
+      - name: Run exact source and FULL_MEDIA checks
+        run: bash .github/ci/local-test.sh
 
   validation:
     name: Remote source validation / ${{ needs.select.outputs.stage }} / ${{ needs.select.outputs.profile }}
@@ -265,7 +238,7 @@ jobs:
           set -euo pipefail
           gate_key=$(printf '%s' "$GATES" | sha256sum | cut -c1-16)
           e2e_environment=none
-          if [[ "$GATES" == *browser-e2e* ]]; then e2e_environment=browser-macos-arm64-central-self-hosted; fi
+          if [[ "$GATES" == *browser-e2e* ]]; then e2e_environment=browser-macos-arm64-github-hosted; fi
           mkdir -p validation-evidence
           # This record is REMOTE evidence only. Required local/release gates are
           # explicitly pending and must never be reused as a packaged-app PASS.

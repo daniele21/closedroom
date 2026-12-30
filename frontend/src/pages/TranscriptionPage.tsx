@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ApiClient, ASRTrackProgress, Recording, Transcription, VisualProcessingProgress } from '../api/apiClient';
 import { invalidateWorkspaceLists } from '../api/workspaceInvalidation';
-import { DEFAULTS } from '../api/config';
+import { DEFAULTS, TINYASR_MODEL } from '../api/config';
 import { useTranslation } from '../i18n/i18n';
+import { useTinyAsr } from '../features/config/useTinyAsr';
 import { useToast } from '../context/ToastContext';
 import { readOrigin } from '../utils/workspaceOrigin';
 import SourceStep from './transcription/components/SourceStep';
@@ -34,6 +35,10 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   const { t, lang } = useTranslation();
   const { showToast } = useToast();
   const showTranscriptionOutcome = (result: Transcription) => {
+    if (result.model === TINYASR_MODEL && !(result.turn_index?.word_count || result.text?.trim())) {
+      showToast(lang === 'it' ? 'TinyASR non ha restituito parole.' : 'TinyASR returned no words.', 'warning');
+      return;
+    }
     if (transcriptionHasWarnings(result)) {
       showToast(t('transcription.completedWithWarningsToast'), 'warning');
       return;
@@ -154,6 +159,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   const [wordTimestamps, setWordTimestamps] = useState(false);
   const [conditionOnPrevious, setConditionOnPrevious] = useState(DEFAULTS.conditionOnPreviousText);
   const [vadGuided, setVadGuided] = useState(DEFAULTS.vadGuided);
+  const tiny = useTinyAsr(asrProvider, targetModel, targetLanguage, targetTask);
   const [modelCacheStatus, setModelCacheStatus] = useState('Verifica...');
 
   // Processing state
@@ -240,6 +246,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
   // Check model cache on model select change
   useEffect(() => {
     if (demoMode) return;
+    if (tiny.active) return;
     const checkCache = async () => {
       if (asrProvider !== 'local') {
         setModelCacheStatus('Cloud ASR');
@@ -259,7 +266,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
       }
     };
     checkCache();
-  }, [asrProvider, demoMode, targetModel]);
+  }, [asrProvider, demoMode, targetModel, tiny.active]);
 
   useEffect(() => {
     return () => {
@@ -415,7 +422,7 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
 
   // Live Audio Streaming Transcription parser
   const startTranscription = async () => {
-    if ((!selectedFile && !selectedRecordingId) || isProcessing) return;
+    if ((!selectedFile && !selectedRecordingId) || isProcessing || tiny.issue) return;
     const generation = routeGeneration.current;
     if (diarizationProvider === 'speechmatics' && !speechmaticsConfigured) {
       showToast(t('transcription.rediarizationSpeechmaticsMissingKey'), 'error');
@@ -856,7 +863,8 @@ export default function TranscriptionPage({ detailPath, navigateTo, demoMode = f
           setDiarizationProvider={setDiarizationProvider}
           visualIntelligenceEnabled={visualIntelligenceEnabled}
           setVisualIntelligenceEnabled={setVisualIntelligenceEnabled}
-          modelCacheStatus={modelCacheStatus}
+          tiny={tiny}
+          modelCacheStatus={tiny.active ? '' : modelCacheStatus}
           temperature={temperature}
           setTemperature={setTemperature}
           wordTimestamps={wordTimestamps}
