@@ -12,7 +12,7 @@ import { ProjectPromptModal } from '../../../components/ui/ProjectPromptModal';
 import { Badge } from '../../../components/ui/Badge';
 import { diagnosticWarnings, transcriptionDiagnostics, transcriptionHasWarnings } from '../../../utils/diagnostics';
 import { recordingTranscriptionRoute } from '../../../utils/transcriptionRoute';
-import { ASR_PROVIDERS, SPEECHMATICS_MODELS, SPEECHMATICS_REGIONS } from '../../../api/config';
+import { TINYASR_MODEL, ASR_PROVIDERS, SPEECHMATICS_MODELS, SPEECHMATICS_REGIONS } from '../../../api/config';
 import { SpeakerDiarizationEditor } from '../../../components/meeting/SpeakerDiarizationEditor';
 import TranscriptTextView from '../../../components/transcription/TranscriptTextView';
 import FullTextView from '../../../components/transcription/FullTextView';
@@ -337,6 +337,13 @@ export default function ResultsStep({
         </div>
       </div>
 
+      {asrMetadata.model === TINYASR_MODEL && wordCount === 0 && (
+        <p role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-warning">
+          {lang === 'it'
+            ? 'TinyASR non ha restituito parole. Verifica audio e lingua oppure riprova con Whisper.'
+            : 'TinyASR returned no words. Check the audio and language or retry with Whisper.'}
+        </p>
+      )}
       {hasWarnings && (
         <section className="rounded-xl border border-warning/40 bg-warning/10 p-4 flex flex-col gap-3" role="alert">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">

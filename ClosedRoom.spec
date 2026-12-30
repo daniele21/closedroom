@@ -73,6 +73,13 @@ extra_datas = [
     (str(MENU_BAR_BRAND_MARK), "brand"),
 ]
 
+# Opt-in local ASR. Keep the executable library in the signed bundle.
+tinyasr_dir = CACHE_DIR / "tinyasr"
+if (tinyasr_dir / "libtinyasr.dylib").is_file():
+    extra_binaries.append((str(tinyasr_dir / "libtinyasr.dylib"), "tinyasr"))
+    for name in ("en-es-it-pt.tzf", "silero_vad.onnx", "LICENSE"):
+        extra_datas.append((str(tinyasr_dir / name), "tinyasr"))
+
 # local-llm-server owns runtime registry/config data. mlx-vlm 0.6.4 package
 # data is documentation-only for ClosedRoom's inference path, so do not copy it.
 extra_datas.extend(collect_data_files("local_llm_server"))

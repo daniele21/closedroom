@@ -33,7 +33,7 @@ class InProcessASRWorkerRunner:
 
 @dataclass
 class ASRProcessRunner:
-    """Runs MLX Whisper in a separate process to reclaim unified memory upon exit."""
+    """Runs local ASR in a separate process to reclaim unified memory upon exit."""
 
     popen_factory: Any = subprocess.Popen
     sleep_func: Any = time.sleep
@@ -142,6 +142,9 @@ class ASRProcessRunner:
         finally:
             t_out.join(timeout=1.0)
             t_err.join(timeout=1.0)
+            for reader, pipe in ((t_out, proc.stdout), (t_err, proc.stderr)):
+                if not reader.is_alive() and hasattr(pipe, "close"):
+                    pipe.close()
             
         if proc.returncode != 0:
             raise RuntimeError(error_msg or f"ASR process failed with exit code {proc.returncode}")

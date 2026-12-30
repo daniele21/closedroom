@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Final, Protocol
 
-from local_asr_server.asr_models import get_asr_backend
+from local_asr_server.asr_models import TINYASR_MODEL, get_asr_backend
 from local_asr_server.env import get_env_var
 from local_asr_server.runtime.leases import ModelRuntimeLeaseManager
 
@@ -176,9 +176,9 @@ def asr_catalog(settings: dict[str, Any], default_model: str = "") -> dict[str, 
         "providers": [
             {
                 "id": ASR_PROVIDER_LOCAL,
-                "label": "Local MLX",
+                "label": "Local",
                 "cloud": False,
-                "models": [],
+                "models": list(dict.fromkeys(filter(None, (default_model, TINYASR_MODEL)))),
             },
             {
                 "id": ASR_PROVIDER_SPEECHMATICS,

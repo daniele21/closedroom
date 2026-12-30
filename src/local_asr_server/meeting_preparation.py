@@ -751,6 +751,9 @@ class MeetingPreparationManager:
         body: TranscriptionJobRequest,
     ) -> tuple[str, dict[str, Any]]:
         settings = load_settings()
+        # Match the worker's saved defaults when deciding whether to reuse ASR.
+        from local_asr_server.services.transcription_service import TranscriptionService
+        body = TranscriptionService.resolve_recording_defaults(body, settings, fallback_model=self.default_model)
         provider, provider_model, _provider_options, public_options = self.services.transcription.resolve_asr(
             settings,
             provider=body.asr_provider,

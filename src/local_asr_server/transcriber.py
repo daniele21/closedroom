@@ -27,6 +27,7 @@ from local_asr_server.runtime.asr_progress import ProgressCallback, ProgressRepo
 from local_asr_server.transcription_quality import clean_segments, filter_segments_by_vad
 from local_asr_server.asr_models import (
     NEMOTRON_BACKEND,
+    TINYASR_MODEL,
     get_asr_backend,
     is_nemotron_model,
     resolve_nemotron_language,
@@ -113,6 +114,9 @@ def is_model_cached(model_name: str) -> bool:
     Check if the specified Hugging Face model resides in the local cache,
     or is a direct local file path.
     """
+    if model_name == TINYASR_MODEL:
+        from .tinyasr import installed
+        return installed()
     resolved = resolve_model(model_name)
     if resolved.startswith("/") or resolved.startswith("."):
         return Path(resolved).exists()
@@ -355,6 +359,9 @@ def _transcribe(
     progress_callback: ProgressCallback | None = None,
 ) -> dict:
     """Run the selected ASR runtime while preserving the shared result shape."""
+    if model == TINYASR_MODEL:
+        from .tinyasr import transcribe
+        return transcribe(audio_path, language, task, word_timestamps, initial_prompt, progress_callback)
     if is_nemotron_model(model):
         if task != "transcribe":
             raise ValueError("Nemotron ASR supports transcription only; select 'transcribe'.")
@@ -731,7 +738,9 @@ def transcribe_file_sync(
     extra = {"progress_callback": reporter} if reporter else {}
     if reporter:
         reporter({"phase": "preparing_audio"})
-    if vad_guided:
+    # TinyASR runs its own streaming VAD. Whisper filtering would discard
+    # valid short phrases and materialize the full recording a second time.
+    if vad_guided and model != TINYASR_MODEL:
         result = _transcribe_vad_guided(
             audio_path=audio_path,
             model=model,
@@ -762,6 +771,11 @@ def transcribe_file_sync(
     )
     if reporter:
         reporter({"phase": "finalizing_track", "processed_audio_seconds": audio_duration_seconds})
+    if model == TINYASR_MODEL:
+        result["raw_text"] = result["text"]
+        result["raw_segments"] = [dict(segment) for segment in result["segments"]]
+        result["metadata"]["quality_filter_enabled"] = False
+        return result
     return _postprocess_full_track_result(audio_path, result, vad_post_filter=vad_post_filter)
 
 
@@ -795,10 +809,12 @@ async def transcribe_stream_generator(
     # Send initial progress payload
     backend = get_asr_backend(model)
     backend_label = "Nemotron" if backend == NEMOTRON_BACKEND else "Whisper"
+    if model == TINYASR_MODEL:
+        backend_label = "TinyASR"
     model_is_cached = is_model_cached(model)
     logger.info(f"[Transcriber] Model cache status for {model}: cached={model_is_cached}")
 
-    if model_is_cached:
+    if model_is_cached or model == TINYASR_MODEL:
         yield json.dumps({
             "type": "progress",
             "step": "loading_model",
@@ -821,7 +837,7 @@ async def transcribe_stream_generator(
             capture = ThreadStdoutCapture(q)
             with contextlib.redirect_stdout(capture):
                 resolved_model = resolve_model(model)
-                if not resolved_model.startswith("/") and not resolved_model.startswith("."):
+                if model != TINYASR_MODEL and not resolved_model.startswith("/") and not resolved_model.startswith("."):
                     if not is_model_cached(resolved_model):
                         from huggingface_hub import snapshot_download
                         print(f"DOWNLOAD_START:{model}")

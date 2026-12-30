@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from local_asr_server.app_services import get_services
+from local_asr_server.asr_models import get_asr_backend
 
 import json
 import logging
@@ -42,7 +43,7 @@ def health(request: Request) -> dict:
         "ok": True,
         "server": "local-asr-server",
         **get_app_identity().as_health_payload(),
-        "backend": "mlx-whisper",
+        "backend": get_asr_backend(request.app.state.default_model),
         "default_model": request.app.state.default_model,
         "status": status_str,
         "endpoints": [

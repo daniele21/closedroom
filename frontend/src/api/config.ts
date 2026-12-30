@@ -1,7 +1,9 @@
+export const TINYASR_MODEL = 'TelegramMessenger/TinyASR/en-es-it-pt';
 export const MODELS = [
   { value: '', label: 'Predefinito del Server', badge: 'default' },
   { value: 'mlx-community/whisper-large-v3-turbo', label: 'Whisper Large V3 Turbo', badge: 'recommended' },
   { value: 'mlx-community/nemotron-3.5-asr-streaming-0.6b', label: 'Nemotron 3.5 ASR Streaming 0.6B', badge: 'streaming' },
+  { value: TINYASR_MODEL, label: 'Telegram TinyASR · INT4 (Beta)', badge: 'beta' },
 ];
 
 export const LOCAL_LLM_MODELS = [
@@ -30,7 +32,7 @@ export const LOCAL_LLM_REASONING_OPTIONS = [
 ];
 
 export const ASR_PROVIDERS = [
-  { value: 'local', label: 'Locale MLX', cloud: false },
+  { value: 'local', label: 'Locale', cloud: false },
   { value: 'speechmatics', label: 'Speechmatics Batch', cloud: true },
 ];
 
@@ -67,6 +69,7 @@ export const LANGUAGES = [
   { value: 'it', label: 'Italiano' },
   { value: 'en', label: 'Inglese' },
   { value: 'es', label: 'Spagnolo' },
+  { value: 'pt', label: 'Portoghese' },
   { value: 'fr', label: 'Francese' },
   { value: 'de', label: 'Tedesco' },
   { value: '', label: 'Rilevamento Automatico' },

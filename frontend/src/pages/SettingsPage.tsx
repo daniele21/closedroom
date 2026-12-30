@@ -1,3 +1,4 @@
+import { useTinyAsr } from '../features/config/useTinyAsr';
 import { useEffect, useRef, useState } from 'react';
 import { Bug, ChevronDown, PanelTop, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { AccessibilityStatus, ApiClient, MenuBarStatus, Settings } from '../api/apiClient';
@@ -78,6 +79,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const [defaultLanguage, setDefaultLanguage] = useState('it');
   const [defaultTask, setDefaultTask] = useState('transcribe');
   const [asrProvider, setAsrProvider] = useState(DEFAULTS.asrProvider);
+  const tiny = useTinyAsr(asrProvider, defaultModel, defaultLanguage, defaultTask);
   const [speechmaticsApiKey, setSpeechmaticsApiKey] = useState('');
   const [speechmaticsKeyConfigured, setSpeechmaticsKeyConfigured] = useState(false);
   const [speechmaticsRegion, setSpeechmaticsRegion] = useState(DEFAULTS.speechmaticsRegion);
@@ -329,6 +331,10 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting.current) return;
+    if (tiny.issue) {
+      showToast(tiny.issue, 'warning');
+      return;
+    }
     const form = event.currentTarget;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const returnAfterSave = submitter?.hasAttribute('data-save-return') === true;
@@ -854,7 +860,12 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
                       {TASKS.map((task) => <option key={task.value} value={task.value}>{task.label}</option>)}
                     </Select>
                   )}
-                  {asrProvider === 'local' && (
+                  {tiny.active && (
+                    <p role="status" className={tiny.issue ? 'text-sm text-warning' : 'text-sm text-text-secondary'}>
+                      {tiny.issue || tiny.description}
+                    </p>
+                  )}
+                  {asrProvider === 'local' && !tiny.active && (
                     <Input
                       label={t('transcription.temperatureLabel')}
                       type="number"
@@ -894,7 +905,7 @@ export default function SettingsPage({ onReturn }: { onReturn: () => void }) {
                 {asrProvider === 'local' && (
                   <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
                     <Checkbox variant="toggle" label={t('transcription.wordTimestampsLabel')} checked={wordTimestamps} onChange={(event) => setWordTimestamps(event.target.checked)} />
-                    <Checkbox variant="toggle" label={t('transcription.conditionLabel')} checked={conditionOnPrevious} onChange={(event) => setConditionOnPrevious(event.target.checked)} />
+                    {!tiny.active && <Checkbox variant="toggle" label={t('transcription.conditionLabel')} checked={conditionOnPrevious} onChange={(event) => setConditionOnPrevious(event.target.checked)} />}
                   </div>
                 )}
               </section>

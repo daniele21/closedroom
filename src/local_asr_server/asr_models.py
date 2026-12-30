@@ -1,6 +1,6 @@
 """ASR model capabilities and runtime selection.
 
-This module is the backend source of truth for choosing the compatible MLX
+This module is the backend source of truth for choosing the compatible local
 runtime from the selected model repository.
 """
 
@@ -10,6 +10,9 @@ from typing import Final
 
 
 NEMOTRON_STREAMING_MODEL: Final = "mlx-community/nemotron-3.5-asr-streaming-0.6b"
+TINYASR_MODEL: Final = "TelegramMessenger/TinyASR/en-es-it-pt"
+TINYASR_BACKEND: Final = "tinyasr-int4"
+TINYASR_LANGUAGES: Final = ("it", "en", "es", "pt")
 WHISPER_BACKEND: Final = "mlx-whisper"
 NEMOTRON_BACKEND: Final = "mlx-audio-nemotron"
 
@@ -29,6 +32,8 @@ def is_nemotron_model(model: str) -> bool:
 
 
 def get_asr_backend(model: str) -> str:
+    if model == TINYASR_MODEL:
+        return TINYASR_BACKEND
     return NEMOTRON_BACKEND if is_nemotron_model(model) else WHISPER_BACKEND
 
 
