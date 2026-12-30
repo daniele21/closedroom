@@ -18,25 +18,22 @@ BROWSER_JOURNEYS = [
 ]
 
 
-class CentralMacPreflightContractTests(unittest.TestCase):
-    def test_source_actions_never_schedule_the_central_runner_directly(self) -> None:
-        source = PREFLIGHT.read_text(encoding="utf-8")
-        self.assertNotIn("runs-on: macos-14", source)
-        self.assertNotIn("runs-on: [self-hosted", source)
-        self.assertIn("repos/$CENTRAL_REPO/dispatches", source)
-        self.assertIn("-f event_type=run-ci", source)
-        self.assertIn('client_payload[sha]=$SOURCE_SHA', source)
+class HostedMacPreflightContractTests(unittest.TestCase):
+    def test_source_actions_use_only_hosted_mac(self) -> None:
+        source = PREFLIGHT.read_text().split("  tests:\n", 1)[1].split("  validation:\n", 1)[0]
+        self.assertIn("runs-on: macos-15", source)
+        for forbidden in ("self-hosted", "/dispatches", "CENTRAL_DISPATCH_TOKEN", "continue-on-error"):
+            self.assertNotIn(forbidden, source)
+        self.assertIn("run: bash .github/ci/local-test.sh", source)
 
-    def test_central_result_is_required_from_fresh_exact_sha_status(self) -> None:
-        source = PREFLIGHT.read_text(encoding="utf-8")
-        self.assertIn("statuses: read", source)
-        self.assertIn("CENTRAL_DISPATCH_TOKEN", source)
+    def test_mac_checks_the_exact_selected_revision(self) -> None:
+        source = PREFLIGHT.read_text().split("  tests:\n", 1)[1].split("  validation:\n", 1)[0]
         self.assertIn('PR_HEAD_REPO" != "$SOURCE_REPO', source)
-        self.assertIn('status_endpoint="repos/$SOURCE_REPO/commits/$SOURCE_SHA/statuses?per_page=100"', source)
-        self.assertIn(".id > $baseline", source)
-        self.assertIn('if [[ "$state" == "success" ]]', source)
-        self.assertIn('elif [[ "$state" == "failure" || "$state" == "error" ]]', source)
-        self.assertIn("No successful central Mac result within 55 minutes", source)
+        self.assertIn("SOURCE_SHA: ${{ needs.select.outputs.head_sha }}", source)
+        self.assertIn("ref: ${{ needs.select.outputs.head_sha }}", source)
+        self.assertIn("persist-credentials: false", source)
+        self.assertIn('"$(git rev-parse HEAD)" != "$SOURCE_SHA"', LOCAL_TEST.read_text())
+        self.assertIn('needs.tests.result', PREFLIGHT.read_text())
 
     def test_mac_entrypoint_runs_full_source_and_browser_gates(self) -> None:
         source = LOCAL_TEST.read_text(encoding="utf-8")
